@@ -583,3 +583,79 @@ pre-request validation, output privacy, batch continuation and transport
 isolation. This uses the standard library's
 [`Transport.MaxResponseHeaderBytes`](https://pkg.go.dev/net/http#Transport)
 without introducing dependencies.
+
+## Export a Prometheus snapshot
+
+Use `-prometheus` for Prometheus text format 0.0.4 on stdout. The CLI still
+performs one batch and exits; this mode does not start an HTTP server.
+
+```sh
+./uptime-monitor -prometheus -summary -file targets.txt
+```
+
+`-prometheus` and `-json` are mutually exclusive (exit 2 before requests).
+Summary/diagnostics stay on stderr. Existing exit codes are preserved: 0 when
+all checks pass, 1 for failed checks, 2 for configuration/output failures and
+130 for cancellation. Canceled batches still emit the observations available
+at cancellation, using the existing DOWN/error behavior.
+
+All exported metrics are gauges:
+
+| Metric | Meaning |
+| --- | --- |
+| `uptime_monitor_target_success` | 1 only for UP; 0 for DOWN, SLOW, MISMATCH or EXPIRING |
+| `uptime_monitor_http_status_code` | Received status, or 0 if no response was accepted |
+| `uptime_monitor_response_header_duration_seconds` | Existing header/failure timing, converted to seconds |
+| `uptime_monitor_check_duration_seconds` | Existing total check timing, converted to seconds |
+| `uptime_monitor_target_state` | One sample of value 1 with the current `state` label |
+| `uptime_monitor_batch_completed_timestamp_seconds` | Batch network-completion Unix time, for detecting stale files |
+
+Per-target metrics carry the sanitized `target` URL and a 1-based `check_index`
+from input order. The index keeps series unique even for repeated targets or
+URLs that differ only in removed query parameters. Reordering inputs changes
+these series. State labels contain only existing result states. Query strings,
+fragments, header/body expectations, response contents and error messages are
+not exported. URL paths are retained, as in text/JSON output; choose target
+paths suitable for exposure as monitoring labels.
+
+This is a snapshot of check results, not an uptime percentage or a latency
+histogram. Metric families are grouped with HELP/TYPE metadata. Label values
+escape backslashes, double quotes and newlines. Samples have no explicit
+scrape timestamps, so the output can be used with the Node Exporter textfile
+collector. Configure Node Exporter with `--collector.textfile.directory` to
+read the directory where you publish `.prom` files.
+
+For a local demo, start the existing Python file server on port 8000 and run:
+
+```sh
+./uptime-monitor -prometheus http://127.0.0.1:8000/ http://127.0.0.1:8000/missing-page
+# The success gauges are 1 and 0; HTTP statuses are 200 and 404; exit 1.
+```
+
+Publish files atomically in the collector directory. A failed service check
+(exit 1) is valid monitoring data and must replace the old snapshot. Keep the
+old file on configuration, write or cancellation failures. This POSIX shell
+example assumes the directory already exists and is writable:
+
+```sh
+collector_dir=/var/lib/node_exporter/textfile_collector
+tmp="$(mktemp "$collector_dir/.uptime.XXXXXX")" || exit 2
+trap 'rm -f "$tmp"' EXIT
+code=0
+./uptime-monitor -prometheus -file targets.txt > "$tmp" || code=$?
+case "$code" in
+  0|1) chmod 644 "$tmp" && mv "$tmp" "$collector_dir/uptime.prom" || exit 2 ;;
+esac
+exit "$code"
+```
+
+For example, alert on `uptime_monitor_target_success == 0`; also monitor file
+freshness with `time() - uptime_monitor_batch_completed_timestamp_seconds`.
+Schedule the command separately and account for absent metrics if no successful
+snapshot has been published yet. A stale file otherwise retains old results.
+
+The implementation adds no dependencies and follows the official
+[Prometheus exposition format](https://prometheus.io/docs/instrumenting/exposition_formats/)
+and [Node Exporter textfile collector](https://github.com/prometheus/node_exporter#textfile-collector)
+contracts. Tests cover units, unique series for duplicate targets, escaping,
+output privacy, exit codes, cancellation and writer failures.

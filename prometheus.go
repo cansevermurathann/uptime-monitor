@@ -1,0 +1,52 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Emit each metric family as one group with metadata before samples. Labels use
+// only sanitized display URLs and a stable input ordinal, never error text.
+func writePrometheus(out io.Writer, results []CheckResult, completedAt time.Time) error {
+	metrics := []struct {
+		name, help string
+		value      func(CheckResult) string
+		state      bool
+	}{
+		{"uptime_monitor_target_success", "Whether all enabled checks passed (1 for UP, 0 otherwise).", func(r CheckResult) string {
+			if r.State == "UP" {
+				return "1"
+			}
+			return "0"
+		}, false},
+		{"uptime_monitor_http_status_code", "Received HTTP status code, or 0 when no response was accepted.", func(r CheckResult) string { return strconv.Itoa(r.Status) }, false},
+		{"uptime_monitor_response_header_duration_seconds", "Time to response headers or request failure, excluding the worker queue.", func(r CheckResult) string { return metricFloat(r.DurationMS / 1000) }, false},
+		{"uptime_monitor_check_duration_seconds", "Total check duration, including any configured body read, excluding the worker queue.", func(r CheckResult) string { return metricFloat(r.TotalDurationMS / 1000) }, false},
+		{"uptime_monitor_target_state", "Current result state; one sample with value 1 per configured target.", func(r CheckResult) string { return "1" }, true},
+	}
+	for _, metric := range metrics {
+		if _, err := fmt.Fprintf(out, "# HELP %s %s\n# TYPE %s gauge\n", metric.name, metric.help, metric.name); err != nil {
+			return err
+		}
+		for i, result := range results {
+			labels := fmt.Sprintf("target=\"%s\",check_index=\"%d\"", escapeMetricLabel(result.URL), i+1)
+			if metric.state {
+				labels += ",state=\"" + escapeMetricLabel(result.State) + "\""
+			}
+			if _, err := fmt.Fprintf(out, "%s{%s} %s\n", metric.name, labels, metric.value(result)); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := fmt.Fprintf(out, "# HELP uptime_monitor_batch_completed_timestamp_seconds Unix time when the network phase completed.\n# TYPE uptime_monitor_batch_completed_timestamp_seconds gauge\nuptime_monitor_batch_completed_timestamp_seconds %d\n", completedAt.Unix())
+	return err
+}
+
+func metricFloat(value float64) string { return strconv.FormatFloat(value, 'g', -1, 64) }
+
+func escapeMetricLabel(value string) string {
+	return strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "\n", "\\n").Replace(strings.ToValidUTF8(value, "\uFFFD"))
+}

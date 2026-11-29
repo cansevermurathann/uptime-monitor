@@ -59,6 +59,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	file := flags.String("file", "", "read one HTTP URL per line (use - for stdin)")
 	workers := flags.Int("concurrency", 1, "maximum simultaneous requests (1-32)")
 	summary := flags.Bool("summary", false, "write batch result counts to stderr after per-target output")
+	prometheusOutput := flags.Bool("prometheus", false, "write Prometheus text exposition for textfile collectors")
 	jsonOutput := flags.Bool("json", false, "write one JSON object per target")
 	maxHeaderBytes := flags.Int64("max-header-bytes", 64*1024, "maximum response-header bytes per target (1-16777216; default 65536)")
 	maxTotalLatency := flags.Duration("max-total-latency", 0, "fail successful checks above this total check duration (0 disables)")
@@ -68,6 +69,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if err == flag.ErrHelp {
 			return 0
 		}
+		return 2
+	}
+	if *prometheusOutput && *jsonOutput {
+		fmt.Fprintln(diagnostics, "prometheus and json output modes are mutually exclusive")
 		return 2
 	}
 	if *maxHeaderBytes < 1 || *maxHeaderBytes > 16*1024*1024 {
@@ -168,6 +173,12 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	}
 	close(jobs)
 	group.Wait()
+	if *prometheusOutput {
+		if err := writePrometheus(out, results, time.Now()); err != nil {
+			fmt.Fprintln(diagnostics, "write results:", err)
+			return 2
+		}
+	}
 	exitCode := 0
 	for _, result := range results {
 		target := result.URL
@@ -175,6 +186,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		totalElapsed := time.Duration(result.TotalDurationMS * float64(time.Millisecond))
 		if result.State != "UP" {
 			exitCode = 1
+		}
+		if *prometheusOutput {
+			continue
 		}
 		var outputErr error
 		if *jsonOutput {
