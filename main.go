@@ -60,6 +60,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	workers := flags.Int("concurrency", 1, "maximum simultaneous requests (1-32)")
 	summary := flags.Bool("summary", false, "write batch result counts to stderr after per-target output")
 	jsonOutput := flags.Bool("json", false, "write one JSON object per target")
+	maxHeaderBytes := flags.Int64("max-header-bytes", 64*1024, "maximum response-header bytes per target (1-16777216; default 65536)")
 	maxTotalLatency := flags.Duration("max-total-latency", 0, "fail successful checks above this total check duration (0 disables)")
 	maxLatency := flags.Duration("max-latency", 0, "fail successful checks above this response-header latency (0 disables)")
 	timeout := flags.Duration("timeout", 5*time.Second, "maximum time per request")
@@ -67,6 +68,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if err == flag.ErrHelp {
 			return 0
 		}
+		return 2
+	}
+	if *maxHeaderBytes < 1 || *maxHeaderBytes > 16*1024*1024 {
+		fmt.Fprintln(diagnostics, "max-header-bytes must be from 1 to 16777216")
 		return 2
 	}
 	expectedHeaders, err := parseHeaderExpectations(rawHeaders)
@@ -126,6 +131,8 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		fmt.Fprintln(diagnostics, "configure TLS:", err)
 		return 2
 	}
+	// Set the limit on this invocation's transport before starting any workers.
+	transport.MaxResponseHeaderBytes = *maxHeaderBytes
 	client := &http.Client{Transport: transport, Timeout: *timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}

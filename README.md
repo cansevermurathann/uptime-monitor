@@ -530,3 +530,56 @@ Local tests cover GET/HEAD, repeated and missing fields, empty values, casing,
 multiple expectations, status precedence, output privacy, and invalid input
 being rejected before requests. The implementation uses only `net/http` and
 other standard library packages.
+
+## Bound response-header size
+
+Each target now uses a **64 KiB (65536 byte)** response-header limit. This
+replaces the transport's larger default for this CLI. A misconfigured endpoint
+with oversized headers fails as `DOWN` (exit 1) without stopping other targets.
+
+```sh
+./uptime-monitor -max-header-bytes 131072 -json http://127.0.0.1:8000/large
+```
+
+`-max-header-bytes` accepts a positive byte count from 1 through 16777216
+(16 MiB). Zero does not disable the limit. Invalid values return exit 2 before
+network requests. The setting applies to GET and HEAD, with or without header
+assertions. It is installed on the invocation's own transport, shared by its
+workers; the global default transport is not modified.
+
+The standard library enforces the limit while parsing headers, before a
+response is accepted. Rejected responses have status 0 and no `headers_match`
+field. Their diagnostic remains a sanitized request failure; raw transport
+errors and header values are not printed. This is a response-header parsing
+limit, not a bound on total process memory or body size. HTTP/1 and HTTP/2 use
+the standard library's respective accounting rules, so the byte counts need
+not be identical. The existing body-prefix limit and timeouts are independent.
+
+For a local demo, start this server in a second terminal:
+
+```sh
+python - <<'PY'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(204)
+        if self.path == '/large':
+            self.send_header('X-Large', 'x' * (96 * 1024))
+        self.end_headers()
+HTTPServer(('127.0.0.1', 8000), Handler).serve_forever()
+PY
+```
+
+```sh
+./uptime-monitor -json http://127.0.0.1:8000/large  # DOWN, exit 1
+./uptime-monitor -max-header-bytes 131072 -json http://127.0.0.1:8000/large  # UP, exit 0
+./uptime-monitor -concurrency 2 -summary http://127.0.0.1:8000/large http://127.0.0.1:8000/small
+# DOWN then UP; summary total=2 up=1 down=1; exit 1
+```
+
+Local-server tests cover small/oversized responses and custom limits for both
+GET and HEAD over HTTP/1 and verified TLS HTTP/2. Additional tests check
+pre-request validation, output privacy, batch continuation and transport
+isolation. This uses the standard library's
+[`Transport.MaxResponseHeaderBytes`](https://pkg.go.dev/net/http#Transport)
+without introducing dependencies.
