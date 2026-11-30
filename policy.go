@@ -25,7 +25,8 @@ func (p checkPolicy) apply(result CheckResult, now time.Time) CheckResult {
 	}
 	result.State = "UP"
 	if (result.HeadersMatch != nil && !*result.HeadersMatch) ||
-		(result.BodyMatches != nil && !*result.BodyMatches) {
+		(result.BodyMatches != nil && !*result.BodyMatches) ||
+		(result.JSONMatches != nil && !*result.JSONMatches) {
 		result.State = "MISMATCH"
 		return result
 	}

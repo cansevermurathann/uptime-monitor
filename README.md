@@ -459,7 +459,7 @@ policy evaluator then selects the final state in this order:
 | --- | --- | --- |
 | 1 | Request or body-read error | DOWN; preserve the error and any received status |
 | 2 | HTTP status does not meet the configured status policy | DOWN |
-| 3 | An evaluated response header or body assertion is false | MISMATCH |
+| 3 | An evaluated response header, body or JSON assertion is false | MISMATCH |
 | 4 | Header or total duration strictly exceeds its enabled budget | SLOW |
 | 5 | Server leaf expiry is at or before the enabled renewal window | EXPIRING |
 | 6 | All enabled checks pass | UP |
@@ -673,4 +673,76 @@ checksum-verified Prometheus 3.16.0 `promtool`.
 ```sh
 promtool check config monitoring/prometheus.yml
 promtool test rules monitoring/alerts.test.yml
+```
+
+
+## Assert a JSON health value
+
+Literal body checks can depend on whitespace or field formatting. Use a typed
+JSON assertion to validate a health value independently of those details:
+
+```sh
+./uptime-monitor -expect-json '{"pointer":"/status","value":"healthy"}' -json http://127.0.0.1:8000/health.json
+./uptime-monitor -expect-json '{"pointer":"/checks/0/ready","value":true}' http://127.0.0.1:8000/health.json
+```
+
+The flag accepts one JSON object with exactly two fields: a string `pointer`
+and a JSON `value`. The pointer uses the string form of
+[JSON Pointer (RFC 6901)](https://www.rfc-editor.org/rfc/rfc6901): an empty
+pointer selects the whole document; `/` selects an empty object key; `~0`
+and `~1` select literal `~` and `/` characters. Array indices are zero-based,
+without signs or leading zeros. URI fragment pointers are not supported.
+A missing member, out-of-range index or scalar traversal fails the assertion.
+
+Values are compared by JSON type and content. Object field order and document
+whitespace do not affect equality. Arrays remain ordered. Strings, booleans
+and null remain distinct; a missing member is not null. Numbers retain their
+original spelling to preserve large integers: `1`, `1.0` and `1e0` are distinct
+for this assertion. It is not a numeric-tolerance comparison.
+
+Only GET is supported. The response must be one complete valid UTF-8 JSON
+document of at most 64 KiB, including trailing whitespace. The reader consumes
+at most 65537 bytes to detect an oversized response; no oversized prefix can
+pass. Duplicate object keys and nesting deeper than 128 levels are rejected
+as mismatches. Parsing does not depend on the response Content-Type; combine
+with `-expect-header 'Content-Type:application/json'` if that matters.
+
+When evaluated, JSON output includes `json_matches: true` or `false`. A failed
+assertion selects MISMATCH and exit 1. HTTP status failures still select DOWN;
+request/body-read errors retain their existing error handling. Mismatches
+precede latency/certificate warnings and work with text, JSON, summaries and
+Prometheus success metrics. Without the flag the new field is omitted.
+The option can be combined with `-expect-body` and header checks; all enabled
+assertions must pass. The literal body check still searches only its original
+64 KiB prefix, even when JSON checking is also enabled.
+
+Invalid assertion configuration returns exit 2 before requests. Expected
+values, response contents and JSON parser errors are not included in results
+or configuration diagnostics. Command-line arguments may be visible to local
+processes, so use non-secret health expectations.
+
+For a local demo, create `health.json` containing the following formatted JSON
+in your Python file-server directory and start the server on port 8000:
+
+```json
+{
+  "checks": [{"ready": true}],
+  "status": "healthy"
+}
+```
+
+```sh
+./uptime-monitor -expect-json '{"pointer":"/status","value":"healthy"}' -json http://127.0.0.1:8000/health.json
+# UP, json_matches=true, exit 0
+./uptime-monitor -expect-json '{"pointer":"/checks/0/ready","value":"true"}' -json http://127.0.0.1:8000/health.json
+# MISMATCH: a boolean is not a string; exit 1
+```
+
+Local tests cover formatting, pointer escapes, types, exact integer values,
+invalid/ambiguous documents, body-size boundaries, timeouts, privacy and
+pre-request validation. Fuzz seeds also run with normal tests. To explore
+parser inputs locally:
+
+```sh
+go test -run '^$' -fuzz FuzzJSONAssertions -fuzztime 10s -parallel 2
 ```
