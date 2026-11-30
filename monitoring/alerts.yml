@@ -1,0 +1,42 @@
+groups:
+  - name: uptime-monitor
+    interval: 30s
+    rules:
+      - alert: UptimeMonitorTargetFailed
+        expr: |
+          (uptime_monitor_target_success{job="uptime-node"} == 0)
+          and on (job, instance)
+          (time() - uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node"} <= 300)
+          and on (job, instance)
+          (up{job="uptime-node"} == 1)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A target has failed its configured checks for two minutes."
+      - alert: UptimeMonitorSnapshotStale
+        expr: |
+          (time() - uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node"} > 300)
+          and on (job, instance) (up{job="uptime-node"} == 1)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The last monitor snapshot is older than five minutes."
+      - alert: UptimeMonitorSnapshotMissing
+        expr: |
+          (up{job="uptime-node"} == 1)
+          unless on (job, instance)
+          uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node"}
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Node Exporter is reachable but has no monitor snapshot."
+      - alert: UptimeMonitorExporterDown
+        expr: up{job="uptime-node"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus cannot scrape the monitor's Node Exporter."

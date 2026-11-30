@@ -659,3 +659,18 @@ The implementation adds no dependencies and follows the official
 and [Node Exporter textfile collector](https://github.com/prometheus/node_exporter#textfile-collector)
 contracts. Tests cover units, unique series for duplicate targets, escaping,
 output privacy, exit codes, cancellation and writer failures.
+
+## Alert on failed checks and broken monitoring
+
+The [monitoring example](monitoring/README.md) includes four tested Prometheus
+alerts, a local scrape configuration and a runnable Node Exporter demo. It
+separates persistent target failures from stale snapshots, missing snapshots
+and exporter outages. Freshness is matched per exporter; short failures stay
+pending instead of immediately firing. The CI workflow now validates the
+configuration and executes eight simulated-time rule-test scenarios with
+checksum-verified Prometheus 3.16.0 `promtool`.
+
+```sh
+promtool check config monitoring/prometheus.yml
+promtool test rules monitoring/alerts.test.yml
+```

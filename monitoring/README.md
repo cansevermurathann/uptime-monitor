@@ -1,0 +1,99 @@
+# Tested alerts for Uptime Monitor
+
+These examples turn the CLI's Prometheus snapshot into actionable alarms.
+They assume Node Exporter exposes the textfile on `127.0.0.1:9100` and
+Prometheus scrapes it as job **`uptime-node`**. Change both the scrape config
+and rule selectors when using a different job name. Multiple exporters are
+supported: freshness and reachability are joined on `job, instance`, so a
+healthy exporter cannot mask a missing snapshot on another exporter.
+
+| Alert | Condition | Hold time |
+| --- | --- | --- |
+| `UptimeMonitorTargetFailed` | A configured check fails while the snapshot is fresh and the exporter is reachable | 2 minutes |
+| `UptimeMonitorSnapshotStale` | The latest snapshot is older than 300 seconds and the exporter is reachable | 1 minute |
+| `UptimeMonitorSnapshotMissing` | The exporter is reachable but has no snapshot completion metric | 1 minute |
+| `UptimeMonitorExporterDown` | Prometheus cannot scrape the configured exporter | 1 minute |
+
+Target failure includes any non-UP result: DOWN, SLOW, MISMATCH or EXPIRING.
+It retains `target` and `check_index` labels. Old target failures are suppressed
+when the snapshot becomes stale; diagnose the data pipeline instead. Exporter
+outages suppress target/stale/missing alarms, leaving the exporter alarm.
+These are current-state alerts, not historical uptime or an SLO calculation.
+
+The configuration evaluates every 30 seconds. A snapshot exactly 300 seconds
+old is still fresh; staleness starts at the first evaluation above that value.
+The hold time starts at that evaluation. In production, scrape/evaluation
+alignment adds up to their configured intervals. Refresh snapshots at least
+once a minute, using the atomic publication example in the main README.
+An exit code of 1 still represents a valid snapshot and must be published.
+
+## Validate locally
+
+Install the official Prometheus 3.16.0 distribution (published November 5,
+2026), which includes `promtool`, then run from the repository root:
+
+```sh
+promtool check config monitoring/prometheus.yml
+promtool check rules monitoring/alerts.yml
+promtool test rules monitoring/alerts.test.yml
+```
+
+The rule tests run simulated time, without live servers or sleeps. Eight
+scenarios check healthy data, persistent and brief failures, recovery, exact
+freshness/hold boundaries, missing files per instance, scrape outages, job
+isolation and removed metrics. CI verifies the same tests using a pinned
+promtool archive and SHA-256 checksum. The CLI remains standard-library-only.
+
+## Local demo
+
+Build the CLI and start the Python server described in the main README. With
+Node Exporter and Prometheus installed, use separate terminals for the
+following commands (POSIX shell examples):
+
+```sh
+mkdir -p /tmp/uptime-textfiles
+node_exporter --web.listen-address=127.0.0.1:9100 --collector.textfile.directory=/tmp/uptime-textfiles
+```
+
+```sh
+prometheus --config.file=monitoring/prometheus.yml --web.listen-address=127.0.0.1:9090 --storage.tsdb.path=/tmp/uptime-prometheus
+```
+
+Publish one passing target and one missing page, refreshing every 60 seconds.
+The temporary filename does not end in `.prom`, and renaming happens in the
+same directory to avoid partially scraped files:
+
+```sh
+while :; do
+  tmp="$(mktemp /tmp/uptime-textfiles/.uptime.XXXXXX)" || exit 2
+  code=0
+  ./uptime-monitor -prometheus http://127.0.0.1:8000/ http://127.0.0.1:8000/missing-page > "$tmp" || code=$?
+  case "$code" in
+    0|1) chmod 644 "$tmp" && mv "$tmp" /tmp/uptime-textfiles/uptime.prom || { rm -f "$tmp"; exit 2; } ;;
+    *) rm -f "$tmp"; exit "$code" ;;
+  esac
+  sleep 60
+done
+```
+
+Open `http://127.0.0.1:9090/alerts`. The failing target becomes pending and
+then firing after two minutes of fresh failed checks. Restart the loop with
+only the passing URL to resolve it. Stop refreshing to exercise the stale
+snapshot alarm. Remove `/tmp/uptime-textfiles/uptime.prom` to exercise the
+missing alarm, or stop Node Exporter to exercise the exporter alarm. Stop
+commands with Ctrl+C and use paths/ports appropriate for your machine.
+
+These commands are a manual demo, not an installed background service.
+Prometheus displays alert state; sending notifications requires your own
+Alertmanager receiver configuration, which this example does not install.
+
+The rules detect absence only for exporters still in the scrape target list.
+They cannot infer a removed target or a missing individual check from a
+snapshot that otherwise exists. Keep Prometheus and monitor clocks aligned;
+the completion metric is a Unix timestamp produced by the monitor host.
+
+## Sources
+
+- [Prometheus rule unit testing](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/)
+- [Node Exporter textfile collector](https://github.com/prometheus/node_exporter#textfile-collector)
+- [Prometheus 3.16.0 release](https://github.com/prometheus/prometheus/releases/tag/v3.16.0)

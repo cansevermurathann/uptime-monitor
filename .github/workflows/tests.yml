@@ -46,3 +46,30 @@ jobs:
           if (($helpText -join "`n") -notmatch '-file') {
             throw "CLI help did not expose the target-list option"
           }
+
+  monitoring-rules:
+    name: Prometheus alert rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install pinned promtool
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/prometheus.tar.gz"
+          curl --fail --location --retry 3 --max-time 120 \
+            https://github.com/prometheus/prometheus/releases/download/v3.16.0/prometheus-3.16.0.linux-amd64.tar.gz \
+            --output "$archive"
+          echo "68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/promtool"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/promtool" --strip-components=1 \
+            prometheus-3.16.0.linux-amd64/promtool
+          echo "$RUNNER_TEMP/promtool" >> "$GITHUB_PATH"
+      - name: Validate config and test alert behavior
+        run: |
+          promtool check config monitoring/prometheus.yml
+          promtool check rules monitoring/alerts.yml
+          promtool test rules monitoring/alerts.test.yml
