@@ -230,7 +230,7 @@ func TestJSONAssertionLimitsBodyReadAndClosesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := check(context.Background(), client, "http://example.test", http.MethodGet, "", nil, expected)
+	result := check(context.Background(), client, "http://example.test", http.MethodGet, "", nil, jsonExpectations{expected, expected})
 	if body.read != jsonBodyLimit+1 || !body.closed || result.JSONMatches == nil || *result.JSONMatches {
 		t.Fatalf("read=%d closed=%v result=%+v", body.read, body.closed, result)
 	}

@@ -686,7 +686,7 @@ JSON assertion to validate a health value independently of those details:
 ./uptime-monitor -expect-json '{"pointer":"/checks/0/ready","value":true}' http://127.0.0.1:8000/health.json
 ```
 
-The flag accepts one JSON object with exactly two fields: a string `pointer`
+Each use of the flag accepts one JSON object with exactly two fields: a string `pointer`
 and a JSON `value`. The pointer uses the string form of
 [JSON Pointer (RFC 6901)](https://www.rfc-editor.org/rfc/rfc6901): an empty
 pointer selects the whole document; `/` selects an empty object key; `~0`
@@ -746,3 +746,48 @@ parser inputs locally:
 ```sh
 go test -run '^$' -fuzz FuzzJSONAssertions -fuzztime 10s -parallel 2
 ```
+
+
+## Require several JSON health conditions
+
+Repeat `-expect-json` to require every condition in the same response. This
+allows independent dependency checks without comparing the entire JSON object
+or making separate HTTP requests:
+
+```sh
+./uptime-monitor -json -expect-json '{"pointer":"/status","value":"healthy"}' -expect-json '{"pointer":"/dependencies/database/ready","value":true}' http://127.0.0.1:8000/health.json
+```
+
+For a local demo, serve this `health.json` with the existing Python file server:
+
+```json
+{
+  "status": "healthy",
+  "dependencies": {"database": {"ready": true}},
+  "version": "demo"
+}
+```
+
+The command exits 0 with `json_matches=true`. Change database readiness to
+`false` and rerun: it exits 1 with MISMATCH, even though the status condition
+still matches. Extra fields such as `version` do not affect selected values.
+
+All repeated conditions are combined with AND. A matching last condition
+cannot hide an earlier mismatch. Identical duplicates are allowed; conflicting
+expectations for the same pointer cannot both pass. Every configuration is
+validated before any requests, including earlier flags followed by a valid
+one. Empty or malformed assertions cause exit 2, without printing their values.
+
+The response body is read once with the existing 64 KiB limit (plus the single
+oversize-detection byte), then decoded once. All compiled selectors evaluate
+the same immutable document; concurrent targets keep independent documents.
+No additional requests or body reads are made per assertion. `json_matches`
+remains a single aggregate boolean, so text/JSON, summaries, Prometheus metrics
+and the existing alert rules retain the same result schema and exit codes.
+Single-assertion commands retain their previous behavior. Assertion details
+and response values are not printed.
+
+Local-server tests cover early/late mismatches, contradictory and identical
+conditions, nested/root selectors, validation order, concurrency, output
+privacy and the one-request-per-target contract. The body-read limit test
+also exercises multiple assertions on a large response.

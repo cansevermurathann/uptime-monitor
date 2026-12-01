@@ -49,11 +49,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		rawHeaders = append(rawHeaders, value)
 		return nil
 	})
-	var expectedJSONRaw string
-	hasJSONAssertion := false
-	flags.Func("expect-json", "require JSON assertion {\"pointer\":\"/status\",\"value\":\"healthy\"} in a GET response of at most 64 KiB", func(value string) error {
-		expectedJSONRaw = value
-		hasJSONAssertion = true
+	var expectedJSONRaw []string
+	flags.Func("expect-json", "require JSON assertion {\"pointer\":\"/status\",\"value\":\"healthy\"} in a GET response of at most 64 KiB (repeatable; all must match)", func(value string) error {
+		expectedJSONRaw = append(expectedJSONRaw, value)
 		return nil
 	})
 	expectedBody := flags.String("expect-body", "", "require a literal substring in the first 64 KiB of a GET response")
@@ -92,17 +90,18 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		fmt.Fprintln(diagnostics, err)
 		return 2
 	}
-	var expectedJSON *jsonExpectation
-	if hasJSONAssertion {
-		if *method != http.MethodGet {
-			fmt.Fprintln(diagnostics, "expect-json requires GET")
-			return 2
-		}
-		expectedJSON, err = parseJSONExpectation(expectedJSONRaw)
+	var expectedJSON jsonExpectations
+	if len(expectedJSONRaw) > 0 && *method != http.MethodGet {
+		fmt.Fprintln(diagnostics, "expect-json requires GET")
+		return 2
+	}
+	for _, raw := range expectedJSONRaw {
+		expected, err := parseJSONExpectation(raw)
 		if err != nil {
 			fmt.Fprintln(diagnostics, err)
 			return 2
 		}
+		expectedJSON = append(expectedJSON, expected)
 	}
 	if *expectedBody != "" && (*method != http.MethodGet || len(*expectedBody) > 64*1024) {
 		fmt.Fprintln(diagnostics, "expect-body requires GET and a substring of at most 64 KiB")
@@ -304,7 +303,7 @@ func readTargets(input io.Reader) ([]string, error) {
 	return targets, nil
 }
 
-func check(ctx context.Context, client *http.Client, target, method, expectedBody string, expectedHeaders []headerExpectation, expectedJSON *jsonExpectation) (result CheckResult) {
+func check(ctx context.Context, client *http.Client, target, method, expectedBody string, expectedHeaders []headerExpectation, expectedJSON jsonExpectations) (result CheckResult) {
 	started := time.Now()
 	defer func() {
 		result.TotalDurationMS = float64(time.Since(started)) / float64(time.Millisecond)
@@ -342,9 +341,9 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 			result.TLSExpiresAt = &expires
 		}
 		defer response.Body.Close()
-		if expectedBody != "" || expectedJSON != nil {
+		if expectedBody != "" || len(expectedJSON) > 0 {
 			limit := int64(jsonBodyLimit)
-			if expectedJSON != nil {
+			if len(expectedJSON) > 0 {
 				limit++
 			}
 			body, readErr := io.ReadAll(io.LimitReader(response.Body, limit))
@@ -363,7 +362,7 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 				matches := strings.Contains(string(body[:min(len(body), jsonBodyLimit)]), expectedBody)
 				result.BodyMatches = &matches
 			}
-			if expectedJSON != nil {
+			if len(expectedJSON) > 0 {
 				matches := expectedJSON.matches(body)
 				result.JSONMatches = &matches
 			}

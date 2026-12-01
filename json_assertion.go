@@ -68,14 +68,33 @@ func parseJSONExpectation(raw string) (*jsonExpectation, error) {
 	return &jsonExpectation{tokens: tokens, value: expected}, nil
 }
 
-func (expected *jsonExpectation) matches(body []byte) bool {
+// All selectors share one immutable decoded document for each response.
+type jsonExpectations []*jsonExpectation
+
+func (expectations jsonExpectations) matches(body []byte) bool {
+	if len(expectations) == 0 {
+		return true
+	}
 	if len(body) > jsonBodyLimit {
 		return false
 	}
-	current, err := decodeStrictJSON(body)
+	document, err := decodeStrictJSON(body)
 	if err != nil {
 		return false
 	}
+	for _, expected := range expectations {
+		if !expected.matchesValue(document) {
+			return false
+		}
+	}
+	return true
+}
+
+func (expected *jsonExpectation) matches(body []byte) bool {
+	return jsonExpectations{expected}.matches(body)
+}
+
+func (expected *jsonExpectation) matchesValue(current any) bool {
 	for _, token := range expected.tokens {
 		switch value := current.(type) {
 		case map[string]any:
