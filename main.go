@@ -61,6 +61,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	caFile := flags.String("ca-file", "", "PEM certificates to trust in addition to system roots")
 	deadline := flags.Duration("deadline", 0, "maximum time for the entire request phase (0 disables)")
 	method := flags.String("method", http.MethodGet, "HTTP request method (GET or HEAD)")
+	maxRedirects := flags.Int("max-redirects", 0, "follow up to this many same-origin HTTP redirects (0-10; 0 disables)")
 	expectedStatus := flags.Int("expect-status", 0, "require an exact final HTTP status (0 accepts any 2xx)")
 	file := flags.String("file", "", "read one HTTP URL per line (use - for stdin)")
 	workers := flags.Int("concurrency", 1, "maximum simultaneous requests (1-32)")
@@ -75,6 +76,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if err == flag.ErrHelp {
 			return 0
 		}
+		return 2
+	}
+	if *maxRedirects < 0 || *maxRedirects > 10 {
+		fmt.Fprintln(diagnostics, "max-redirects must be from 0 to 10")
 		return 2
 	}
 	if *prometheusOutput && *jsonOutput {
@@ -157,9 +162,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	}
 	// Set the limit on this invocation's transport before starting any workers.
 	transport.MaxResponseHeaderBytes = *maxHeaderBytes
-	client := &http.Client{Transport: transport, Timeout: *timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
+	client := &http.Client{Transport: transport, Timeout: *timeout, CheckRedirect: redirectPolicy(*maxRedirects)}
 	defer client.CloseIdleConnections()
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt)
 	defer stop()

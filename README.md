@@ -26,8 +26,8 @@ a missing page:
 ```
 
 URLs are positional arguments and flags precede them. Requests run sequentially by default.
-Only HTTP 2xx responses count as UP. Redirects are reported as DOWN without
-following them. Connection failures before headers report status 0. The default
+Only HTTP 2xx responses count as UP. By default, redirects are reported as DOWN without following them.
+Use `-max-redirects` to opt into bounded same-origin following. Connection failures before headers report status 0. The default
 timeout is five seconds per request. Unless body checking is enabled, the response
 body is closed after headers arrive. Reported latency measures time to headers. Exit codes are 0 for all
 checks passing, 1 for any failed check, 2 for invalid arguments or output failures,
@@ -791,3 +791,62 @@ Local-server tests cover early/late mismatches, contradictory and identical
 conditions, nested/root selectors, validation order, concurrency, output
 privacy and the one-request-per-target contract. The body-read limit test
 also exercises multiple assertions on a large response.
+
+
+## Follow bounded same-origin redirects
+
+A service may redirect a health path to its canonical URL. Opt in to following
+that chain while keeping all requests on the original origin:
+
+```sh
+./uptime-monitor -max-redirects 2 -json http://127.0.0.1:8000/health
+```
+
+The default is 0 (no following); accepted values are 0 through 10. The limit
+counts followed hops per target, independently for concurrent checks. For
+example, a limit of 2 allows the initial request plus two redirected requests.
+Cycles stop at the limit. Invalid limits return exit 2 before network traffic.
+
+An origin is the HTTP(S) scheme, hostname and effective port. DNS hostname
+case is ignored and omitted ports mean 80/443. A different host, subdomain,
+port or scheme is not followed; this also blocks HTTPS-to-HTTP downgrade and
+HTTP-to-HTTPS upgrades. To monitor an upgraded endpoint, configure its HTTPS
+URL directly. Redirect URLs containing user credentials are also refused.
+This policy applies at every hop, comparing against the original target.
+
+A stopped chain retains its last redirect response/status, rather than turning
+it into a transport error. The existing status policy then evaluates it: a
+3xx is DOWN by default, while an explicit matching `-expect-status` may accept
+it. Header, literal-body, JSON and server-certificate checks evaluate only the
+last response. The output URL remains the sanitized original configured URL;
+redirect destinations and Location headers are not printed.
+
+Header latency now includes all followed requests up to the last response
+headers. Total duration additionally includes the existing final body check
+and close. The single per-target timeout covers the complete chain, rather
+than restarting at each hop. Batch deadlines, cancellation and header-size
+limits remain in force. GET and HEAD retain Go's standard redirect behavior.
+No new output fields or dependencies are introduced.
+
+For a local demo, create a directory next to the existing Python file server:
+
+```sh
+mkdir -p redirect-demo
+python -m http.server 8000 --bind 127.0.0.1
+```
+
+In a second terminal, from the repository containing the built CLI:
+
+```sh
+./uptime-monitor -json http://127.0.0.1:8000/redirect-demo
+# DOWN, status 301: the file server requires a trailing slash; exit 1
+./uptime-monitor -max-redirects 1 -json http://127.0.0.1:8000/redirect-demo
+# UP, status 200 after the same-origin redirect; exit 0
+```
+
+Local tests cover GET/HEAD chains, exact hop limits and loops, default ports,
+host/port/scheme isolation, URL credentials, verified HTTPS downgrade blocking,
+final-response assertions, timeout behavior and output privacy. The
+implementation uses the standard library's
+[`Client.CheckRedirect`](https://pkg.go.dev/net/http#Client) callback and
+`ErrUseLastResponse` behavior.
