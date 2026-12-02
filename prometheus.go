@@ -25,6 +25,12 @@ func writePrometheus(out io.Writer, results []CheckResult, completedAt time.Time
 		{"uptime_monitor_http_status_code", "Received HTTP status code, or 0 when no response was accepted.", func(r CheckResult) string { return strconv.Itoa(r.Status) }, false},
 		{"uptime_monitor_response_header_duration_seconds", "Time to response headers or request failure, excluding the worker queue.", func(r CheckResult) string { return metricFloat(r.DurationMS / 1000) }, false},
 		{"uptime_monitor_check_duration_seconds", "Total check duration, including any configured body read, excluding the worker queue.", func(r CheckResult) string { return metricFloat(r.TotalDurationMS / 1000) }, false},
+		{"uptime_monitor_tls_expiry_timestamp_seconds", "Server leaf certificate expiry Unix time when a verified TLS response was received.", func(r CheckResult) string {
+			if r.TLSExpiresAt == nil {
+				return ""
+			}
+			return strconv.FormatInt(r.TLSExpiresAt.Unix(), 10)
+		}, false},
 		{"uptime_monitor_target_state", "Current result state; one sample with value 1 per configured target.", func(r CheckResult) string { return "1" }, true},
 	}
 	for _, metric := range metrics {
@@ -32,11 +38,15 @@ func writePrometheus(out io.Writer, results []CheckResult, completedAt time.Time
 			return err
 		}
 		for i, result := range results {
+			value := metric.value(result)
+			if value == "" {
+				continue
+			} // No fabricated zero for absent observations.
 			labels := fmt.Sprintf("target=\"%s\",check_index=\"%d\"", escapeMetricLabel(result.URL), i+1)
 			if metric.state {
 				labels += ",state=\"" + escapeMetricLabel(result.State) + "\""
 			}
-			if _, err := fmt.Fprintf(out, "%s{%s} %s\n", metric.name, labels, metric.value(result)); err != nil {
+			if _, err := fmt.Fprintf(out, "%s{%s} %s\n", metric.name, labels, value); err != nil {
 				return err
 			}
 		}

@@ -607,6 +607,7 @@ All exported metrics are gauges:
 | `uptime_monitor_http_status_code` | Received status, or 0 if no response was accepted |
 | `uptime_monitor_response_header_duration_seconds` | Existing header/failure timing, converted to seconds |
 | `uptime_monitor_check_duration_seconds` | Existing total check timing, converted to seconds |
+| `uptime_monitor_tls_expiry_timestamp_seconds` | Server leaf expiry Unix time, only when verified TLS was observed |
 | `uptime_monitor_target_state` | One sample of value 1 with the current `state` label |
 | `uptime_monitor_batch_completed_timestamp_seconds` | Batch network-completion Unix time, for detecting stale files |
 
@@ -662,12 +663,12 @@ output privacy, exit codes, cancellation and writer failures.
 
 ## Alert on failed checks and broken monitoring
 
-The [monitoring example](monitoring/README.md) includes four tested Prometheus
+The [monitoring example](monitoring/README.md) includes five tested Prometheus
 alerts, a local scrape configuration and a runnable Node Exporter demo. It
 separates persistent target failures from stale snapshots, missing snapshots
 and exporter outages. Freshness is matched per exporter; short failures stay
 pending instead of immediately firing. The CI workflow now validates the
-configuration and executes eight simulated-time rule-test scenarios with
+configuration and executes thirteen simulated-time rule-test scenarios with
 checksum-verified Prometheus 3.16.0 `promtool`.
 
 ```sh
@@ -850,3 +851,51 @@ final-response assertions, timeout behavior and output privacy. The
 implementation uses the standard library's
 [`Client.CheckRedirect`](https://pkg.go.dev/net/http#Client) callback and
 `ErrUseLastResponse` behavior.
+
+
+## Monitor certificate renewal in Prometheus
+
+HTTPS observations now export `uptime_monitor_tls_expiry_timestamp_seconds`
+with the existing `target` and `check_index` labels. The value is the verified
+server leaf certificate's expiry as Unix seconds. It is available independently
+of the CLI's `-cert-expiry` policy, allowing renewal thresholds to live in
+Prometheus while the CLI continues its normal availability checks.
+
+```sh
+./uptime-monitor -prometheus -ca-file local-ca.pem https://127.0.0.1:8443/health
+```
+
+For services using the [private-CA configuration](#trust-an-internal-https-certificate-authority),
+use their CA bundle path and HTTPS port. A self-contained local HTTPS exercise
+generates a temporary certificate and calls the CLI automatically:
+
+```sh
+go test -run TestPrometheusTLSExpiryFromVerifiedLocalServer -v
+```
+To show remaining days in a Prometheus query:
+
+```promql
+(uptime_monitor_tls_expiry_timestamp_seconds - time()) / 86400
+```
+
+Plain HTTP checks and TLS handshakes that fail verification emit no expiry
+sample. A missing observation is not encoded as zero and must not be interpreted
+as an expired certificate. Connection/TLS failures still have their existing
+DOWN state. Certificate subjects, issuers, keys and response contents are not
+exported. The timestamp describes the last verified leaf observation, not the
+entire chain or a revocation check. With redirects, it belongs to the final
+accepted response. Existing CLI flags, text/JSON output and exit codes are
+unchanged.
+
+The monitoring example adds `UptimeMonitorCertificateExpiring`: a warning when
+expiry is at most seven days away for five continuous minutes. It requires a
+fresh snapshot and a reachable exporter. The threshold is in PromQL, so it
+works without setting `-cert-expiry` on the CLI. Treat snapshot-missing/stale
+and exporter-down alarms separately; absent expiry data alone does not imply
+healthy TLS. The expiry warning can coexist with a target-failure alert if a
+CLI policy also fails the check.
+
+Local tests verify exact timestamp values, optional omission and real trusted/
+untrusted HTTPS observations. Simulated rule tests cover renewal, distant
+expiry, absent observations, stale data and exporter outages. No certificate
+or private key is checked into the repository.

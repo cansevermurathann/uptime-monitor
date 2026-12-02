@@ -40,3 +40,14 @@ groups:
           severity: critical
         annotations:
           summary: "Prometheus cannot scrape the monitor's Node Exporter."
+      - alert: UptimeMonitorCertificateExpiring
+        expr: |
+          (uptime_monitor_tls_expiry_timestamp_seconds{job="uptime-node"} - time() <= 604800)
+          and on (job, instance)
+          (time() - uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node"} <= 300)
+          and on (job, instance) (up{job="uptime-node"} == 1)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A verified server certificate expires within seven days."

@@ -12,6 +12,7 @@ healthy exporter cannot mask a missing snapshot on another exporter.
 | `UptimeMonitorTargetFailed` | A configured check fails while the snapshot is fresh and the exporter is reachable | 2 minutes |
 | `UptimeMonitorSnapshotStale` | The latest snapshot is older than 300 seconds and the exporter is reachable | 1 minute |
 | `UptimeMonitorSnapshotMissing` | The exporter is reachable but has no snapshot completion metric | 1 minute |
+| `UptimeMonitorCertificateExpiring` | Verified leaf expires within 7 days, with a fresh snapshot and reachable exporter | 5 minutes |
 | `UptimeMonitorExporterDown` | Prometheus cannot scrape the configured exporter | 1 minute |
 
 Target failure includes any non-UP result: DOWN, SLOW, MISMATCH or EXPIRING.
@@ -38,10 +39,10 @@ promtool check rules monitoring/alerts.yml
 promtool test rules monitoring/alerts.test.yml
 ```
 
-The rule tests run simulated time, without live servers or sleeps. Eight
+The rule tests run simulated time, without live servers or sleeps. Thirteen
 scenarios check healthy data, persistent and brief failures, recovery, exact
 freshness/hold boundaries, missing files per instance, scrape outages, job
-isolation and removed metrics. CI verifies the same tests using a pinned
+isolation, removed metrics, certificate renewal and absent TLS observations. CI verifies the same tests using a pinned
 promtool archive and SHA-256 checksum. The CLI remains standard-library-only.
 
 ## Local demo
@@ -97,3 +98,19 @@ the completion metric is a Unix timestamp produced by the monitor host.
 - [Prometheus rule unit testing](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/)
 - [Node Exporter textfile collector](https://github.com/prometheus/node_exporter#textfile-collector)
 - [Prometheus 3.16.0 release](https://github.com/prometheus/prometheus/releases/tag/v3.16.0)
+
+
+## Certificate renewal
+
+`UptimeMonitorCertificateExpiring` uses the exported leaf expiry timestamp,
+not the CLI's success gauge. It can warn while a check is still UP and does not
+require `-cert-expiry`. Its seven-day boundary is inclusive; the condition must
+hold for five minutes with fresh snapshots and a reachable exporter. Renewing
+the certificate resolves the warning on the next observed renewed certificate
+and rule evaluation. Repeated checks use new TLS observations per invocation.
+
+Plain HTTP or failed TLS handshakes do not produce an expiry sample. The rule
+therefore cannot infer expiry from failed verification or missing metrics;
+monitor the existing failure/data-pipeline alarms as well. This observes the
+server leaf certificate only. Customize the threshold/hold time for your
+renewal cadence, and keep the monitor and Prometheus clocks aligned.
