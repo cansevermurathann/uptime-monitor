@@ -266,3 +266,129 @@ tests:
   - eval_time: 10m
     alertname: UptimeMonitorCertificateExpiring
     exp_alerts: []
+- name: exactly sixty seconds ahead is tolerated
+  interval: 30s
+  input_series:
+  - series: up{job="uptime-node",instance="node-a:9100"}
+    values: 1x30
+  - series: uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node",instance="node-a:9100"}
+    values: 60+30x30
+  - series: uptime_monitor_target_success{job="uptime-node",instance="node-a:9100",target="https://service.test/health",check_index="1"}
+    values: '0x30'
+  - series: uptime_monitor_tls_expiry_timestamp_seconds{job="uptime-node",instance="node-a:9100",target="https://service.test/health",check_index="1"}
+    values: 86400x30
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: UptimeMonitorSnapshotFromFuture
+    exp_alerts: []
+  - eval_time: 2m
+    alertname: UptimeMonitorTargetFailed
+    exp_alerts:
+    - exp_labels:
+        job: uptime-node
+        instance: node-a:9100
+        target: https://service.test/health
+        check_index: '1'
+        severity: warning
+      exp_annotations:
+        summary: A target has failed its configured checks for two minutes.
+  - eval_time: 5m
+    alertname: UptimeMonitorCertificateExpiring
+    exp_alerts:
+    - exp_labels:
+        job: uptime-node
+        instance: node-a:9100
+        target: https://service.test/health
+        check_index: '1'
+        severity: warning
+      exp_annotations:
+        summary: A verified server certificate expires within seven days.
+- name: sixty one seconds ahead fires and suppresses untrusted observations
+  interval: 30s
+  input_series:
+  - series: up{job="uptime-node",instance="node-a:9100"}
+    values: 1x30
+  - series: uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node",instance="node-a:9100"}
+    values: 61+30x30
+  - series: uptime_monitor_target_success{job="uptime-node",instance="node-a:9100",target="https://service.test/health",check_index="1"}
+    values: '0x30'
+  - series: uptime_monitor_tls_expiry_timestamp_seconds{job="uptime-node",instance="node-a:9100",target="https://service.test/health",check_index="1"}
+    values: 86400x30
+  alert_rule_test:
+  - eval_time: 30s
+    alertname: UptimeMonitorSnapshotFromFuture
+    exp_alerts: []
+  - eval_time: 1m
+    alertname: UptimeMonitorSnapshotFromFuture
+    exp_alerts:
+    - exp_labels:
+        job: uptime-node
+        instance: node-a:9100
+        severity: warning
+      exp_annotations:
+        summary: The monitor snapshot timestamp is over one minute in the future.
+  - eval_time: 6m
+    alertname: UptimeMonitorTargetFailed
+    exp_alerts: []
+  - eval_time: 6m
+    alertname: UptimeMonitorCertificateExpiring
+    exp_alerts: []
+- name: clock recovery clears warning and restarts target hold
+  interval: 30s
+  input_series:
+  - series: up{job="uptime-node",instance="node-a:9100"}
+    values: 1x30
+  - series: uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node",instance="node-a:9100"}
+    values: 61 91 121 151 120+30x26
+  - series: uptime_monitor_target_success{job="uptime-node",instance="node-a:9100",target="https://service.test/health",check_index="1"}
+    values: '0x30'
+  - series: uptime_monitor_tls_expiry_timestamp_seconds{job="uptime-node",instance="node-a:9100",target="https://service.test/health",check_index="1"}
+    values: 86400x30
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: UptimeMonitorSnapshotFromFuture
+    exp_alerts:
+    - exp_labels:
+        job: uptime-node
+        instance: node-a:9100
+        severity: warning
+      exp_annotations:
+        summary: The monitor snapshot timestamp is over one minute in the future.
+  - eval_time: 2m
+    alertname: UptimeMonitorSnapshotFromFuture
+    exp_alerts: []
+  - eval_time: 3m30s
+    alertname: UptimeMonitorTargetFailed
+    exp_alerts: []
+  - eval_time: 4m
+    alertname: UptimeMonitorTargetFailed
+    exp_alerts:
+    - exp_labels:
+        job: uptime-node
+        instance: node-a:9100
+        target: https://service.test/health
+        check_index: '1'
+        severity: warning
+      exp_annotations:
+        summary: A target has failed its configured checks for two minutes.
+- name: future snapshot on unavailable exporter does not duplicate outage
+  interval: 30s
+  input_series:
+  - series: up{job="uptime-node",instance="node-a:9100"}
+    values: '0x30'
+  - series: uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node",instance="node-a:9100"}
+    values: 61+30x30
+  - series: uptime_monitor_target_success{job="uptime-node",instance="node-a:9100",target="https://service.test/health",check_index="1"}
+    values: '0x30'
+  - series: uptime_monitor_tls_expiry_timestamp_seconds{job="uptime-node",instance="node-a:9100",target="https://service.test/health",check_index="1"}
+    values: 86400x30
+  alert_rule_test:
+  - eval_time: 6m
+    alertname: UptimeMonitorSnapshotFromFuture
+    exp_alerts: []
+  - eval_time: 6m
+    alertname: UptimeMonitorTargetFailed
+    exp_alerts: []
+  - eval_time: 6m
+    alertname: UptimeMonitorCertificateExpiring
+    exp_alerts: []

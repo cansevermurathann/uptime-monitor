@@ -8,6 +8,8 @@ groups:
           and on (job, instance)
           (time() - uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node"} <= 300)
           and on (job, instance)
+          (time() - uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node"} >= -60)
+          and on (job, instance)
           (up{job="uptime-node"} == 1)
         for: 2m
         labels:
@@ -45,9 +47,20 @@ groups:
           (uptime_monitor_tls_expiry_timestamp_seconds{job="uptime-node"} - time() <= 604800)
           and on (job, instance)
           (time() - uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node"} <= 300)
+          and on (job, instance)
+          (time() - uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node"} >= -60)
           and on (job, instance) (up{job="uptime-node"} == 1)
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "A verified server certificate expires within seven days."
+      - alert: UptimeMonitorSnapshotFromFuture
+        expr: |
+          (uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node"} - time() > 60)
+          and on (job, instance) (up{job="uptime-node"} == 1)
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The monitor snapshot timestamp is over one minute in the future."

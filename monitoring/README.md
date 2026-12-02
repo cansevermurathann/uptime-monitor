@@ -13,6 +13,7 @@ healthy exporter cannot mask a missing snapshot on another exporter.
 | `UptimeMonitorSnapshotStale` | The latest snapshot is older than 300 seconds and the exporter is reachable | 1 minute |
 | `UptimeMonitorSnapshotMissing` | The exporter is reachable but has no snapshot completion metric | 1 minute |
 | `UptimeMonitorCertificateExpiring` | Verified leaf expires within 7 days, with a fresh snapshot and reachable exporter | 5 minutes |
+| `UptimeMonitorSnapshotFromFuture` | Completion timestamp is over 60 seconds ahead of Prometheus and exporter is reachable | 1 minute |
 | `UptimeMonitorExporterDown` | Prometheus cannot scrape the configured exporter | 1 minute |
 
 Target failure includes any non-UP result: DOWN, SLOW, MISMATCH or EXPIRING.
@@ -21,8 +22,8 @@ when the snapshot becomes stale; diagnose the data pipeline instead. Exporter
 outages suppress target/stale/missing alarms, leaving the exporter alarm.
 These are current-state alerts, not historical uptime or an SLO calculation.
 
-The configuration evaluates every 30 seconds. A snapshot exactly 300 seconds
-old is still fresh; staleness starts at the first evaluation above that value.
+The configuration evaluates every 30 seconds. A snapshot from 60 seconds in the future through exactly 300 seconds
+old is considered fresh; staleness starts at the first evaluation above that value.
 The hold time starts at that evaluation. In production, scrape/evaluation
 alignment adds up to their configured intervals. Refresh snapshots at least
 once a minute, using the atomic publication example in the main README.
@@ -39,10 +40,10 @@ promtool check rules monitoring/alerts.yml
 promtool test rules monitoring/alerts.test.yml
 ```
 
-The rule tests run simulated time, without live servers or sleeps. Thirteen
+The rule tests run simulated time, without live servers or sleeps. Seventeen
 scenarios check healthy data, persistent and brief failures, recovery, exact
 freshness/hold boundaries, missing files per instance, scrape outages, job
-isolation, removed metrics, certificate renewal and absent TLS observations. CI verifies the same tests using a pinned
+isolation, removed metrics, certificate renewal, absent TLS observations and clock offsets. CI verifies the same tests using a pinned
 promtool archive and SHA-256 checksum. The CLI remains standard-library-only.
 
 ## Local demo
@@ -114,3 +115,24 @@ therefore cannot infer expiry from failed verification or missing metrics;
 monitor the existing failure/data-pipeline alarms as well. This observes the
 server leaf certificate only. Customize the threshold/hold time for your
 renewal cadence, and keep the monitor and Prometheus clocks aligned.
+
+
+## Future timestamps and clock recovery
+
+The freshness gate has two bounds: `-60 <= time() - completion <= 300` seconds.
+Previously a future completion value passed the upper bound indefinitely.
+The lower bound prevents target/certificate warnings from treating such data
+as current. `UptimeMonitorSnapshotFromFuture` provides a separate warning for
+an offset greater than 60 seconds lasting one minute on a reachable exporter.
+
+A 60-second future offset is tolerated; 61 seconds is not. After resynchronizing
+the clocks or publishing a trustworthy timestamp, the warning resolves and the
+normal target/certificate alert hold times begin again. The rules do not
+modify timestamps or system clocks and cannot determine which clock is wrong.
+Investigate the monitor host, Prometheus host and any file-generation pipeline.
+All checks remain scoped per `job, instance`; exporter outages suppress the
+future-timestamp warning as they do other snapshot-based alarms.
+
+The `alerts.test.yml` scenarios reproduce tolerance, sustained offset and
+recovery using simulated time. Validate them with `promtool test rules` rather
+than changing a host's actual clock to exercise the example.

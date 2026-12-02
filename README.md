@@ -663,12 +663,12 @@ output privacy, exit codes, cancellation and writer failures.
 
 ## Alert on failed checks and broken monitoring
 
-The [monitoring example](monitoring/README.md) includes five tested Prometheus
+The [monitoring example](monitoring/README.md) includes six tested Prometheus
 alerts, a local scrape configuration and a runnable Node Exporter demo. It
 separates persistent target failures from stale snapshots, missing snapshots
 and exporter outages. Freshness is matched per exporter; short failures stay
 pending instead of immediately firing. The CI workflow now validates the
-configuration and executes thirteen simulated-time rule-test scenarios with
+configuration and executes seventeen simulated-time rule-test scenarios with
 checksum-verified Prometheus 3.16.0 `promtool`.
 
 ```sh
@@ -899,3 +899,34 @@ Local tests verify exact timestamp values, optional omission and real trusted/
 untrusted HTTPS observations. Simulated rule tests cover renewal, distant
 expiry, absent observations, stale data and exporter outages. No certificate
 or private key is checked into the repository.
+
+
+## Detect future-dated monitoring snapshots
+
+A timestamp in the future must not keep an old snapshot looking fresh. The
+monitoring rules now accept a snapshot age only within **-60 through 300
+seconds**, inclusive, when deciding whether target-failure and certificate
+warnings can trust that observation. A snapshot up to 60 seconds ahead is
+allowed to accommodate small clock differences.
+
+`UptimeMonitorSnapshotFromFuture` warns when the batch completion timestamp
+stays more than 60 seconds ahead of Prometheus for one minute, while Node
+Exporter remains reachable. Target-failure and certificate alarms are
+suppressed for that untrusted observation. Existing stale/missing snapshot and
+exporter-outage rules retain their responsibilities. Once the timestamp is
+trusted again, the normal target/certificate hold periods start again.
+
+This detects an inconsistent timestamp; it cannot identify which host clock
+is wrong. Keep both monitor and Prometheus clocks synchronized, and tune the
+tolerance to your deployment. The CLI and exported metric schema are unchanged.
+
+Run the simulated clock scenarios without changing your system clock:
+
+```sh
+promtool check config monitoring/prometheus.yml
+promtool test rules monitoring/alerts.test.yml
+```
+
+Tests cover the exact 60-second tolerance, a 61-second offset, alarm hold time,
+recovery and exporter outage. They also prove that a matching fresh-looking
+future timestamp cannot enable target/certificate alarms until it is trusted.
