@@ -984,3 +984,80 @@ The native signal test runs on Unix CI. Windows CI continues to validate its
 own interrupt-only build, the context-based cancellation tests and executable
 smoke test. This implementation uses standard-library
 [`signal.NotifyContext`](https://pkg.go.dev/os/signal#NotifyContext).
+
+## Check authenticated health endpoints
+
+Use `-request-headers request-headers.local.json` for health endpoints requiring
+Bearer authentication, an API key, or other request headers. The file is a
+nonempty UTF-8 JSON object mapping HTTP field names to string values:
+
+```json
+{"Authorization":"Bearer demo-token","X-Api-Key":"demo-key"}
+```
+
+```sh
+./uptime-monitor -request-headers request-headers.local.json -json \
+  https://service.example/health https://service.example/ready
+```
+
+All targets in this invocation must share one origin: scheme, hostname, and
+port. Different paths are allowed; omitted default ports and explicitly specified
+default ports are equivalent. Mixed-origin batches return exit 2 before any
+request. Run separate invocations with separate credential files for different
+services. Same-origin redirects receive the headers when `-max-redirects` is
+set; cross-origin redirects remain blocked. The transport checks the origin
+again before adding headers, and clones each request to isolate concurrent checks.
+
+The file is limited to 64 KiB. Invalid JSON, duplicate names (including
+case-only differences), non-string values, invalid HTTP field names, and
+control characters other than horizontal tabs return exit 2. Transport-owned
+fields are rejected: `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`,
+`Trailer`, `Proxy-Authorization`, `Proxy-Connection`, `Keep-Alive`, `Upgrade`, and
+`TE`. This option does not configure proxy authentication.
+
+The file is read once before requests begin. Header values and file contents
+are not included in text, JSON, Prometheus output, or configuration diagnostics.
+The command line contains only the filename. The repository ignores the root
+`request-headers.local.json`; keep real credentials out of version control and
+restrict file access to the operator. Use HTTPS outside local demonstrations:
+HTTP sends credentials unencrypted. Existing certificate validation, `-ca-file`,
+mutual TLS, timeouts, response-header limits, and exit codes still apply.
+
+### Local authentication demo
+
+Build the CLI, then start this standard-library Python server in a second
+terminal. The token below is a public demonstration value:
+
+```sh
+python - <<'PY'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class Health(BaseHTTPRequestHandler):
+    def do_GET(self):
+        authorized = self.headers.get("Authorization") == "Bearer demo-token"
+        self.send_response(204 if authorized else 401)
+        self.end_headers()
+HTTPServer(("127.0.0.1", 8000), Health).serve_forever()
+PY
+```
+
+From the repository root in the first terminal:
+
+```sh
+printf '%s\n' '{"Authorization":"Bearer demo-token"}' > request-headers.local.json
+chmod 600 request-headers.local.json
+./uptime-monitor http://127.0.0.1:8000/health
+# DOWN, status 401; exit 1
+./uptime-monitor -request-headers request-headers.local.json -json http://127.0.0.1:8000/health
+# UP, status 204; exit 0, without the token in output
+rm request-headers.local.json
+```
+
+These examples use a POSIX shell. On Windows, create the same JSON file in an
+editor and use `.\uptime-monitor.exe` with the same options. Stop the demo
+server with Ctrl+C. Automated tests use ephemeral local HTTP/TLS servers to
+verify authentication, redirects, origin isolation, redaction, validation,
+and trusted/untrusted certificates without external services.
+
+The request wrapper follows the standard library's
+[`Request.Clone`](https://pkg.go.dev/net/http#Request.Clone) contract and forwards
+idle-connection cleanup to the underlying transport.

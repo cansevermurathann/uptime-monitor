@@ -58,6 +58,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	certExpiry := flags.Duration("cert-expiry", 0, "fail HTTPS checks when the leaf certificate expires within this duration (0 disables)")
 	clientCert := flags.String("client-cert", "", "PEM client certificate chain for mutual TLS")
 	clientKey := flags.String("client-key", "", "PEM private key matching -client-cert")
+	requestHeadersFile := flags.String("request-headers", "", "JSON file of request headers; all targets must share one origin")
 	caFile := flags.String("ca-file", "", "PEM certificates to trust in addition to system roots")
 	deadline := flags.Duration("deadline", 0, "maximum time for the entire request phase (0 disables)")
 	method := flags.String("method", http.MethodGet, "HTTP request method (GET or HEAD)")
@@ -155,6 +156,23 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 			return 2
 		}
 	}
+	var requestHeaders http.Header
+	var headerOrigin *url.URL
+	if *requestHeadersFile != "" {
+		requestHeaders, err = loadRequestHeaders(*requestHeadersFile)
+		if err != nil {
+			fmt.Fprintln(diagnostics, err)
+			return 2
+		}
+		headerOrigin, _ = url.Parse(targets[0])
+		for _, target := range targets {
+			u, _ := url.Parse(target)
+			if !sameOrigin(headerOrigin, u) {
+				fmt.Fprintln(diagnostics, "request-headers requires all targets to share one origin (scheme, host, and port)")
+				return 2
+			}
+		}
+	}
 	transport, err := newTransport(*caFile, *clientCert, *clientKey)
 	if err != nil {
 		fmt.Fprintln(diagnostics, "configure TLS:", err)
@@ -162,7 +180,11 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	}
 	// Set the limit on this invocation's transport before starting any workers.
 	transport.MaxResponseHeaderBytes = *maxHeaderBytes
-	client := &http.Client{Transport: transport, Timeout: *timeout, CheckRedirect: redirectPolicy(*maxRedirects)}
+	var requestTransport http.RoundTripper = transport
+	if requestHeaders != nil {
+		requestTransport = &requestHeaderTransport{base: transport, headers: requestHeaders, origin: headerOrigin}
+	}
+	client := &http.Client{Transport: requestTransport, Timeout: *timeout, CheckRedirect: redirectPolicy(*maxRedirects)}
 	defer client.CloseIdleConnections()
 	ctx, stop := signal.NotifyContext(parent, shutdownSignals()...)
 	defer stop()
