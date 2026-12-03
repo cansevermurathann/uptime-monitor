@@ -396,6 +396,7 @@ certificates; no real credentials or checked-in key files are used.
 ## Cancel a running batch
 
 Press Ctrl+C during the network phase to cancel active requests and body reads.
+On Unix systems, SIGTERM follows the same cancellation path.
 Queued targets return canceled results without starting new network requests.
 Completed results are retained, and all targets are reported in input order
 before the process exits with code 130.
@@ -414,8 +415,9 @@ with `error_kind=batch_deadline`; cancellation is a separate outcome.
 Interrupt handling is installed after input loading, validation, and TLS
 configuration. Ctrl+C before that point uses the operating system's normal
 termination behavior. The application restores normal interrupt handling
-when the batch returns. This handles Ctrl+C (`os.Interrupt`); it does not add
-custom handling for other signals.
+when the batch returns. Ctrl+C (`os.Interrupt`) is supported on all builds;
+Unix builds also handle SIGTERM. Other platform-specific signals retain their
+normal behavior.
 
 Result output is still synchronous: cancellation does not interrupt a blocked
 output writer. An output write failure returns code 2. Tests inject a cancelable
@@ -930,3 +932,55 @@ promtool test rules monitoring/alerts.test.yml
 Tests cover the exact 60-second tolerance, a 61-second offset, alarm hold time,
 recovery and exporter outage. They also prove that a matching fresh-looking
 future timestamp cannot enable target/certificate alarms until it is trusted.
+
+
+## Shut down cleanly on Unix SIGTERM
+
+Unix service managers and process supervisors can terminate a running batch
+with SIGTERM. During the network phase, the CLI now treats SIGTERM as a
+cancellation: active requests are canceled, completed results are retained,
+queued targets receive cancellation results and output is written in input
+order. `-summary` includes the canceled count as with Ctrl+C.
+
+Both SIGTERM and Ctrl+C return the existing cancellation exit code **130**.
+This is an application exit after reporting results, rather than the shell's
+usual signal-derived 143 for an unhandled SIGTERM. Configuration/output errors
+still return 2; deadline expiry still returns 1. Text, JSON and Prometheus
+reporting use their existing canceled-result behavior.
+
+Unix builds register SIGTERM and interrupt; other builds retain interrupt-only
+handling using separate build-constrained source files. Handler registration
+starts after input validation and TLS setup and is released when the batch
+returns. This does not intercept early startup termination, unblock a stuck
+output writer, handle SIGKILL or guarantee completion before a supervisor's
+forced-kill deadline. When publishing metric files, retain the existing rule
+of not replacing a snapshot on cancellation exit 130.
+
+For a Unix local demo, run the CLI against a service that is slow to return
+headers, then signal only that process from another terminal:
+
+```sh
+./uptime-monitor -timeout 60s -summary -json http://127.0.0.1:8000/slow &
+monitor_pid=$!
+# While the request is still running:
+kill -TERM "$monitor_pid"
+code=0
+wait "$monitor_pid" || code=$?
+printf 'exit=%s\n' "$code"
+# Cancellation records and summary are emitted; exit=130.
+```
+
+For a self-contained automated demo, the Unix subprocess test starts two
+blocked local HTTP checks, waits until both requests arrive, then sends a
+native signal to the child only. It verifies JSON records, input order,
+cancellation counts and exit 130 for SIGINT and SIGTERM. No startup sleeps or
+signals to the test runner are used:
+
+```sh
+go test -run TestNativeShutdownSignalsCancelRequestsAndReportResults -v
+```
+
+The native signal test runs on Unix CI. Windows CI continues to validate its
+own interrupt-only build, the context-based cancellation tests and executable
+smoke test. This implementation uses standard-library
+[`signal.NotifyContext`](https://pkg.go.dev/os/signal#NotifyContext).

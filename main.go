@@ -164,7 +164,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	transport.MaxResponseHeaderBytes = *maxHeaderBytes
 	client := &http.Client{Transport: transport, Timeout: *timeout, CheckRedirect: redirectPolicy(*maxRedirects)}
 	defer client.CloseIdleConnections()
-	ctx, stop := signal.NotifyContext(parent, os.Interrupt)
+	ctx, stop := signal.NotifyContext(parent, shutdownSignals()...)
 	defer stop()
 	if *deadline > 0 {
 		var cancel context.CancelFunc
