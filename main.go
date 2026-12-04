@@ -67,6 +67,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	file := flags.String("file", "", "read one HTTP URL per line (use - for stdin)")
 	workers := flags.Int("concurrency", 1, "maximum simultaneous requests (1-32)")
 	summary := flags.Bool("summary", false, "write batch result counts to stderr after per-target output")
+	prometheusFile := flags.String("prometheus-file", "", "publish completed Prometheus snapshots to a .prom file (no stdout)")
 	prometheusOutput := flags.Bool("prometheus", false, "write Prometheus text exposition for textfile collectors")
 	jsonOutput := flags.Bool("json", false, "write one JSON object per target")
 	maxHeaderBytes := flags.Int64("max-header-bytes", 64*1024, "maximum response-header bytes per target (1-16777216; default 65536)")
@@ -81,6 +82,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	}
 	if *maxRedirects < 0 || *maxRedirects > 10 {
 		fmt.Fprintln(diagnostics, "max-redirects must be from 0 to 10")
+		return 2
+	}
+	if *prometheusFile != "" && (*prometheusOutput || *jsonOutput) {
+		fmt.Fprintln(diagnostics, "prometheus-file cannot be combined with prometheus or json")
 		return 2
 	}
 	if *prometheusOutput && *jsonOutput {
@@ -186,6 +191,15 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	}
 	client := &http.Client{Transport: requestTransport, Timeout: *timeout, CheckRedirect: redirectPolicy(*maxRedirects)}
 	defer client.CloseIdleConnections()
+	var snapshot *metricSnapshot
+	if *prometheusFile != "" {
+		snapshot, err = newMetricSnapshot(*prometheusFile)
+		if err != nil {
+			fmt.Fprintln(diagnostics, "prepare prometheus-file failed")
+			return 2
+		}
+		defer snapshot.cleanup()
+	}
 	ctx, stop := signal.NotifyContext(parent, shutdownSignals()...)
 	defer stop()
 	if *deadline > 0 {
@@ -217,8 +231,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	}
 	close(jobs)
 	group.Wait()
+	completedAt := time.Now()
 	if *prometheusOutput {
-		if err := writePrometheus(out, results, time.Now()); err != nil {
+		if err := writePrometheus(out, results, completedAt); err != nil {
 			fmt.Fprintln(diagnostics, "write results:", err)
 			return 2
 		}
@@ -231,7 +246,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if result.State != "UP" {
 			exitCode = 1
 		}
-		if *prometheusOutput {
+		if *prometheusOutput || snapshot != nil {
 			continue
 		}
 		var outputErr error
@@ -256,8 +271,21 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 			return 2
 		}
 	}
+	if snapshot != nil && ctx.Err() == nil {
+		if err := snapshot.publish(ctx, func(out io.Writer) error {
+			return writePrometheus(out, results, completedAt)
+		}); err != nil {
+			if ctx.Err() == nil {
+				fmt.Fprintln(diagnostics, "publish prometheus-file failed")
+				return 2
+			}
+		}
+	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return 130
+	}
+	if snapshot != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return 1
 	}
 	return exitCode
 }

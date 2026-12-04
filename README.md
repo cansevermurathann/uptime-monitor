@@ -635,22 +635,64 @@ For a local demo, start the existing Python file server on port 8000 and run:
 # The success gauges are 1 and 0; HTTP statuses are 200 and 404; exit 1.
 ```
 
-Publish files atomically in the collector directory. A failed service check
-(exit 1) is valid monitoring data and must replace the old snapshot. Keep the
-old file on configuration, write or cancellation failures. This POSIX shell
-example assumes the directory already exists and is writable:
+Use `-prometheus-file` to publish a snapshot directly instead of maintaining a
+separate shell wrapper. It selects Prometheus format and writes no stdout:
 
 ```sh
-collector_dir=/var/lib/node_exporter/textfile_collector
-tmp="$(mktemp "$collector_dir/.uptime.XXXXXX")" || exit 2
-trap 'rm -f "$tmp"' EXIT
-code=0
-./uptime-monitor -prometheus -file targets.txt > "$tmp" || code=$?
-case "$code" in
-  0|1) chmod 644 "$tmp" && mv "$tmp" "$collector_dir/uptime.prom" || exit 2 ;;
-esac
-exit "$code"
+./uptime-monitor -prometheus-file /var/lib/node_exporter/textfile_collector/uptime.prom \
+  -summary -file targets.txt
 ```
+
+The directory must already exist and be writable. The destination must end in
+`.prom`; existing destinations must be regular files (symlinks and directories
+are rejected). `-json` and `-prometheus` cannot be combined with this option.
+Invalid configuration or a staging-file creation failure returns exit 2 before
+any request is sent. Existing files are never opened for truncation.
+
+The command stages output in a unique file in the destination directory whose
+name does not end in `.prom`, so the collector ignores unfinished data. It
+writes and syncs the content, sets mode 0644, closes the file, checks cancellation,
+and renames it over the destination. On Unix this provides atomic replacement
+on the same filesystem. Other operating systems have the guarantees of
+[`os.Rename`](https://pkg.go.dev/os#Rename); Go does not promise atomic replacement
+on Windows. A rename failure returns exit 2; the command does not delete the
+old destination as a fallback. This is not a power-loss durability guarantee:
+the directory itself is not synced. Use an operator-controlled directory.
+
+Both passing checks (exit 0) and failed service checks (exit 1) replace the
+snapshot: outages are valid monitoring data. Per-request timeouts are also
+published as DOWN. Configuration, staging, write, sync, close, rename, or
+summary-output failures keep the previous snapshot and return exit 2. SIGINT,
+Unix SIGTERM, and parent-context cancellation keep the previous snapshot and
+return 130. An expired batch `-deadline` also preserves the previous snapshot,
+returning exit 1 with its incomplete batch summary when requested. Cancellation
+is checked immediately before rename, which is the publication commit point.
+Temporary files are removed on normal returns; a forced process kill or machine
+failure can leave an ignored staging file. Concurrent invocations use different
+staging files; the last successful rename wins, so avoid overlapping runs for
+the same destination.
+
+Published files contain sanitized monitoring data and are readable with mode
+0644 on Unix; ownership and prior permission bits are not retained when replacing
+a file. Credential/query redaction follows the stdout Prometheus mode. On
+Windows the file inherits the directory's access-control policy.
+
+For a local demo, keep the Python file server running on port 8000:
+
+```sh
+mkdir -p metrics
+./uptime-monitor -prometheus-file metrics/uptime.prom http://127.0.0.1:8000/
+# Exit 0; metrics/uptime.prom contains a passing snapshot; stdout is empty.
+./uptime-monitor -prometheus-file metrics/uptime.prom http://127.0.0.1:8000/missing-page
+# Exit 1; the snapshot is replaced with status 404 and success 0.
+cat metrics/uptime.prom
+```
+
+On Windows use `.\uptime-monitor.exe`, create the directory first, and inspect
+the snapshot with `Get-Content metrics/uptime.prom`. Tests cover initial creation,
+replacement after an outage and recovery, canceled/expired batches, invalid
+configuration, injected write/sync/rename failures, summary failures, staging
+cleanup, and Unix symlink rejection.
 
 For example, alert on `uptime_monitor_target_success == 0`; also monitor file
 freshness with `time() - uptime_monitor_batch_completed_timestamp_seconds`.
