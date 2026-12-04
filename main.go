@@ -399,7 +399,7 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 			if len(expectedJSON) > 0 {
 				limit++
 			}
-			body, readErr := io.ReadAll(io.LimitReader(response.Body, limit))
+			body, readErr := readAssertionBody(response, limit)
 			if readErr != nil {
 				result.State = "DOWN"
 				result.Error = "response body read failed"

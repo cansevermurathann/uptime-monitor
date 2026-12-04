@@ -1103,3 +1103,67 @@ and trusted/untrusted certificates without external services.
 The request wrapper follows the standard library's
 [`Request.Clone`](https://pkg.go.dev/net/http#Request.Clone) contract and forwards
 idle-connection cleanup to the underlying transport.
+
+## Body assertions on compressed responses
+
+`-expect-body` and `-expect-json` inspect decoded response content. Gzip works
+both with Go's automatic `Accept-Encoding: gzip` negotiation and with an
+explicit `Accept-Encoding` field in `-request-headers`. The latter disables
+Go's automatic decoding, so the assertion reader handles a remaining single
+`Content-Encoding: gzip` itself. Encoding names are case-insensitive; empty
+encoding and `identity` use the body directly. This does not add a dependency.
+
+The existing 64 KiB bound applies **after decompression**. Substring assertions
+search only that prefix. JSON assertions read one additional decoded byte to
+reject an oversized document as MISMATCH, even if its compressed size is small.
+A small complete gzip response must pass its checksum; malformed/truncated gzip
+or unsupported/stacked encodings report DOWN, retain the received HTTP status,
+and return exit 1 with a generic body-read error. No response bytes or raw decoder
+errors are printed. As with prefix inspection of uncompressed responses, the
+CLI does not drain oversized streams or validate a checksum beyond the inspected
+prefix. Header expectations observe the headers supplied by the transport:
+Go's automatic decoding removes Content-Encoding; explicit negotiation retains it.
+
+Without body assertions, the CLI still closes the response after headers and
+does not decode or validate its body. Request timeout and batch cancellation
+remain active while gzip headers and content are read; decompression is included
+in `total_duration_ms`, not `duration_ms`.
+
+For an explicit gzip check against a service that supports it, put this public
+configuration in `request-headers.local.json`:
+
+```json
+{"Accept-Encoding":"gzip"}
+```
+
+```sh
+./uptime-monitor -request-headers request-headers.local.json \
+  -expect-json '{"pointer":"/status","value":"healthy"}' -json \
+  http://127.0.0.1:8000/health
+```
+
+The regular Python file server demo does not supply this JSON health endpoint;
+use the local gzip server below in a separate terminal:
+
+```sh
+python - <<'PY'
+import gzip
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class Health(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = gzip.compress(b'{"status":"healthy"}')
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+HTTPServer(("127.0.0.1", 8000), Health).serve_forever()
+PY
+```
+
+This follows the standard library's
+[`Transport.DisableCompression`](https://pkg.go.dev/net/http#Transport) behavior
+and [`gzip.Reader`](https://pkg.go.dev/compress/gzip#Reader) contract. Tests use
+local servers for automatic/explicit negotiation, decoding errors, decoded size
+boundaries, response privacy, header-only checks, and stalled gzip headers.
