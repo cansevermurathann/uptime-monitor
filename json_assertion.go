@@ -131,6 +131,9 @@ func decodeStrictJSON(data []byte) (any, error) {
 	if !utf8.Valid(data) {
 		return nil, errors.New("invalid UTF-8")
 	}
+	if !validJSONUnicodeEscapes(data) {
+		return nil, errors.New("invalid Unicode escape")
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	value, err := decodeJSONValue(decoder, 0)

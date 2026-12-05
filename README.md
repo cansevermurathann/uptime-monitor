@@ -1167,3 +1167,42 @@ This follows the standard library's
 and [`gzip.Reader`](https://pkg.go.dev/compress/gzip#Reader) contract. Tests use
 local servers for automatic/explicit negotiation, decoding errors, decoded size
 boundaries, response privacy, header-only checks, and stalled gzip headers.
+
+## Preserve exact Unicode in JSON checks
+
+Strict JSON parsing rejects unpaired UTF-16 surrogate escapes in member names
+and string values, including nested or otherwise unused fields. The same rule
+applies to `-expect-json` configuration and the JSON `-request-headers` file.
+Go's original JSON decoder silently replaces these escapes with U+FFFD (`�`);
+the monitor validates their original spelling before decoding to avoid changing
+an expected value or a credential. Invalid configuration returns exit 2 before
+requests; an invalid response document produces MISMATCH and exit 1.
+
+Valid pairs such as `"\ud83d\ude80"` still decode to `"🚀"`. Literal U+FFFD,
+UTF-8 text (including Turkish), escaped quotes/backslashes, and the literal
+string `"\\ud800"` remain valid. No Unicode normalization is performed. Raw
+UTF-8 validity, duplicate-name rejection, document size, depth limits, and exact
+number comparisons keep their existing behavior. Diagnostics omit supplied
+configuration values and response/parser contents.
+
+With the local Python file server running in the current directory:
+
+```sh
+printf '%s\n' '{"status":"\ud800"}' > unicode-health.json
+./uptime-monitor -expect-json '{"pointer":"/status","value":"�"}' -json \
+  http://127.0.0.1:8000/unicode-health.json
+# MISMATCH, status 200, json_matches false, exit 1; no silent replacement match.
+```
+
+The stricter policy follows the interoperability concern in
+[RFC 8259 section 8.2](https://www.rfc-editor.org/rfc/rfc8259#section-8.2) and the
+ambiguity discussion in Go's [JSON API article](https://go.dev/blog/jsonv2)
+(4 November 2026). It remains compatible with Go 1.24 using only the standard
+library. Tests cover response matching, validation before requests, privacy,
+valid supplementary characters, and escaped literals. Two fuzz targets check
+UTF-16 pair validity against `unicode/utf16` and round trips of valid UTF-8 strings:
+
+```sh
+go test -run '^$' -fuzz '^FuzzStrictJSONSurrogatePairs$' -fuzztime 5s -parallel 2
+go test -run '^$' -fuzz '^FuzzStrictJSONStringRoundTrip$' -fuzztime 5s -parallel 2
+```
