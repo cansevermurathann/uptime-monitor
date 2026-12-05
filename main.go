@@ -65,6 +65,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	maxRedirects := flags.Int("max-redirects", 0, "follow up to this many same-origin HTTP redirects (0-10; 0 disables)")
 	expectedStatus := flags.Int("expect-status", 0, "require an exact final HTTP status (0 accepts any 2xx)")
 	file := flags.String("file", "", "read one HTTP URL per line (use - for stdin)")
+	maxTargets := flags.Int("max-targets", 1000, "maximum combined targets from arguments and file/stdin (1-10000)")
 	workers := flags.Int("concurrency", 1, "maximum simultaneous requests (1-32)")
 	summary := flags.Bool("summary", false, "write batch result counts to stderr after per-target output")
 	prometheusFile := flags.String("prometheus-file", "", "publish completed Prometheus snapshots to a .prom file (no stdout)")
@@ -135,14 +136,22 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		return 2
 	}
 
+	if *maxTargets < 1 || *maxTargets > 10000 {
+		fmt.Fprintln(diagnostics, "max-targets must be from 1 to 10000")
+		return 2
+	}
 	targets := flags.Args()
+	if len(targets) > *maxTargets {
+		fmt.Fprintln(diagnostics, "combined target count exceeds max-targets")
+		return 2
+	}
 	if *file != "" {
 		var loaded []string
 		var err error
 		if *file == "-" {
-			loaded, err = readTargets(input)
+			loaded, err = readTargets(input, *maxTargets-len(targets))
 		} else {
-			loaded, err = loadTargets(*file)
+			loaded, err = loadTargets(*file, *maxTargets-len(targets))
 		}
 		if err != nil {
 			fmt.Fprintln(diagnostics, "read targets:", err)
@@ -325,16 +334,21 @@ func newTransport(caFile, clientCertFile, clientKeyFile string) (*http.Transport
 	return transport, nil
 }
 
-func loadTargets(path string) ([]string, error) {
+func loadTargets(path string, remaining int) ([]string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	return readTargets(file)
+	return readTargets(file, remaining)
 }
 
-func readTargets(input io.Reader) ([]string, error) {
+// Stop on the first excess target rather than loading an unbounded list. A
+// scanner can read ahead by its bounded buffer; comments do not consume slots.
+func readTargets(input io.Reader, remaining int) ([]string, error) {
+	if remaining < 0 {
+		return nil, errors.New("target list exceeds remaining max-targets budget")
+	}
 	var targets []string
 	scanner := bufio.NewScanner(input)
 	firstLine := true
@@ -347,6 +361,9 @@ func readTargets(input io.Reader) ([]string, error) {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
+		}
+		if len(targets) == remaining {
+			return nil, errors.New("target list exceeds remaining max-targets budget")
 		}
 		targets = append(targets, line)
 	}

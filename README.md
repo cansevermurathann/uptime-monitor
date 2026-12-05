@@ -1206,3 +1206,42 @@ UTF-16 pair validity against `unicode/utf16` and round trips of valid UTF-8 stri
 go test -run '^$' -fuzz '^FuzzStrictJSONSurrogatePairs$' -fuzztime 5s -parallel 2
 go test -run '^$' -fuzz '^FuzzStrictJSONStringRoundTrip$' -fuzztime 5s -parallel 2
 ```
+
+## Bound the number of configured checks
+
+`-max-targets` limits the combined number of target entries from positional
+arguments and `-file` (including `-file -` for stdin). The default is 1000;
+accepted values are 1–10000. This bounds the loaded URL list and buffered
+results before workers start, independently of `-concurrency` (simultaneous
+requests) and `-deadline` (network-phase duration).
+
+File targets still precede positional targets and keep their input order.
+Duplicate URLs each count as a check, so neither check ordinals nor Prometheus
+series are silently deduplicated. Blank lines and comments consume no slots;
+BOM and CRLF handling and the scanner's existing 64 KiB line limit are unchanged.
+Positional targets reserve slots before reading file/stdin. If they already
+exceed the budget, input is not opened or read. Otherwise the loader stops at
+the first additional target above the remaining budget, returning exit 2 for
+the entire batch, without requests, result output, or partial checks. The
+previous `-prometheus-file` snapshot is kept on this configuration error.
+Diagnostics do not echo rejected target URLs.
+
+For a local demo, start the existing Python file server on port 8000, then:
+
+```sh
+printf '%s\n' http://127.0.0.1:8000/ http://127.0.0.1:8000/ http://127.0.0.1:8000/ > targets.txt
+./uptime-monitor -max-targets 2 -file targets.txt
+# Exit 2 before any requests: three entries exceed the budget.
+./uptime-monitor -max-targets 3 -file targets.txt -summary
+# Three UP results in input order; exit 0.
+```
+
+Increase the option explicitly for larger inventories within the supported
+range. This is an entry-count bound, not an exact process-memory or total-input
+byte limit. A producer sending only comments, or never closing stdin, can still
+block input loading; request timeouts and network deadlines do not cover it.
+The standard-library [`bufio.Scanner`](https://pkg.go.dev/bufio#Scanner) may
+read ahead within its bounded buffer before an excess entry is found.
+Tests cover combined file/stdin/argument boundaries, default overflow,
+pre-request rejection, output-file preservation, ordering, and stopping early
+without draining a long input stream.
