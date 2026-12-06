@@ -61,6 +61,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	clientCert := flags.String("client-cert", "", "PEM client certificate chain for mutual TLS")
 	clientKey := flags.String("client-key", "", "PEM private key matching -client-cert")
 	requestHeadersFile := flags.String("request-headers", "", "JSON file of request headers; all targets must share one origin")
+	minTLSVersion := flags.String("min-tls-version", "", "require HTTPS targets and minimum TLS version 1.2 or 1.3 (empty uses Go defaults)")
 	caFile := flags.String("ca-file", "", "PEM certificates to trust in addition to system roots")
 	deadline := flags.Duration("deadline", 0, "maximum time for the entire request phase (0 disables)")
 	method := flags.String("method", http.MethodGet, "HTTP request method (GET or HEAD)")
@@ -81,6 +82,11 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if err == flag.ErrHelp {
 			return 0
 		}
+		return 2
+	}
+	minimumTLS, err := parseMinimumTLSVersion(*minTLSVersion)
+	if err != nil {
+		fmt.Fprintln(diagnostics, err)
 		return 2
 	}
 	if *maxRedirects < 0 || *maxRedirects > 10 {
@@ -171,6 +177,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 			fmt.Fprintln(diagnostics, "each target must be an HTTP(S) URL without credentials")
 			return 2
 		}
+		if minimumTLS != 0 && u.Scheme != "https" {
+			fmt.Fprintln(diagnostics, "min-tls-version requires HTTPS targets")
+			return 2
+		}
 	}
 	var requestHeaders http.Header
 	var headerOrigin *url.URL
@@ -194,6 +204,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		fmt.Fprintln(diagnostics, "configure TLS:", err)
 		return 2
 	}
+	setMinimumTLSVersion(transport, minimumTLS)
 	// Set the limit on this invocation's transport before starting any workers.
 	transport.MaxResponseHeaderBytes = *maxHeaderBytes
 	var requestTransport http.RoundTripper = transport

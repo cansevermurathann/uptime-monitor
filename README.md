@@ -1296,3 +1296,47 @@ work was informed by the TLS-metadata addition in
 [Blackbox Exporter 0.30.0](https://github.com/prometheus/blackbox_exporter/releases/tag/v0.30.0)
 (5 December 2026); this CLI reports protocol and cipher rather than key-exchange
 information.
+
+## Require a minimum TLS protocol
+
+Set `-min-tls-version 1.3` when a health check must not connect using TLS 1.2:
+
+```sh
+./uptime-monitor -min-tls-version 1.3 -json https://service.example/health
+./uptime-monitor -min-tls-version 1.3 -ca-file local-ca.pem -prometheus \
+  https://localhost:8443/health
+```
+
+The supported explicit values are `1.2` and `1.3`. Omitting the option (or using
+an empty value) leaves Go's existing TLS defaults unchanged. A minimum is not
+an exact-version check: `1.2` also permits TLS 1.3. It is applied to this
+invocation's TLS client before negotiation, without changing global transport
+settings, CA trust, client identity, or cipher settings.
+
+An explicit minimum requires **every configured target to use HTTPS**. A mixed
+HTTP/HTTPS batch or an unsupported value returns exit 2 before any requests,
+result output, or snapshot replacement. An endpoint that cannot negotiate the
+minimum fails its handshake and reports DOWN, status 0, and exit 1 with the
+existing generic request-error behavior. No negotiated TLS metadata is invented
+for a failed handshake. Such failures are real monitoring results and update a
+`-prometheus-file` snapshot with success 0.
+
+Certificate-chain and hostname verification remain mandatory. `-ca-file`,
+`-client-cert`/`-client-key`, request headers, timeouts and redirect limits retain
+their existing behavior; same-origin redirects cannot downgrade to HTTP. The
+TLS settings are applied to Go's HTTP transport. Cipher selection continues
+to use Go's defaults. This is not a scan of every protocol
+or cipher the service offers.
+
+For a self-contained local demonstration with generated certificates:
+
+```sh
+go test -run '^TestMinimumTLSVersionNegotiation$' -v
+```
+
+The demo exercises TLS 1.2-only and TLS 1.3-only servers with the default, 1.2,
+and 1.3 minimums. Tests also verify mTLS/CA compatibility, untrusted-certificate
+rejection, isolation from inherited transport settings, validation before any
+network activity, and failure-snapshot publication. The implementation uses
+[`tls.Config.MinVersion`](https://pkg.go.dev/crypto/tls#Config), with no new
+dependencies or change to the Go 1.24 requirement.
