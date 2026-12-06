@@ -27,6 +27,8 @@ type CheckResult struct {
 	TotalDurationMS float64    `json:"total_duration_ms"`
 	Error           string     `json:"error,omitempty"`
 	ErrorKind       string     `json:"error_kind,omitempty"`
+	TLSVersion      string     `json:"tls_version,omitempty"`
+	TLSCipherSuite  string     `json:"tls_cipher_suite,omitempty"`
 	TLSExpiresAt    *time.Time `json:"tls_expires_at,omitempty"`
 	HeadersMatch    *bool      `json:"headers_match,omitempty"`
 	JSONMatches     *bool      `json:"json_matches,omitempty"`
@@ -258,14 +260,18 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if *prometheusOutput || snapshot != nil {
 			continue
 		}
+		tlsDetails := ""
+		if result.TLSVersion != "" && result.TLSCipherSuite != "" {
+			tlsDetails = fmt.Sprintf(" tls_version=%q tls_cipher_suite=%q", result.TLSVersion, result.TLSCipherSuite)
+		}
 		var outputErr error
 		if *jsonOutput {
 			outputErr = json.NewEncoder(out).Encode(result)
 		} else if result.Error != "" {
-			_, outputErr = fmt.Fprintf(out, "DOWN status=%d duration=%s total_duration=%s url=%q error=%q error_kind=%s\n", result.Status, elapsed, totalElapsed, target, result.Error, result.ErrorKind)
+			_, outputErr = fmt.Fprintf(out, "DOWN status=%d duration=%s total_duration=%s url=%q error=%q error_kind=%s%s\n", result.Status, elapsed, totalElapsed, target, result.Error, result.ErrorKind, tlsDetails)
 		} else if result.TLSExpiresAt != nil {
-			_, outputErr = fmt.Fprintf(out, "%s status=%d duration=%s total_duration=%s url=%q tls_expires_at=%s\n",
-				result.State, result.Status, elapsed, totalElapsed, target, result.TLSExpiresAt.Format(time.RFC3339))
+			_, outputErr = fmt.Fprintf(out, "%s status=%d duration=%s total_duration=%s url=%q tls_expires_at=%s%s\n",
+				result.State, result.Status, elapsed, totalElapsed, target, result.TLSExpiresAt.Format(time.RFC3339), tlsDetails)
 		} else {
 			_, outputErr = fmt.Fprintf(out, "%s status=%d duration=%s total_duration=%s url=%q\n", result.State, result.Status, elapsed, totalElapsed, target)
 		}
@@ -409,6 +415,11 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 		if response.TLS != nil && len(response.TLS.PeerCertificates) > 0 {
 			expires := response.TLS.PeerCertificates[0].NotAfter.UTC()
 			result.TLSExpiresAt = &expires
+		}
+		// Publish negotiation details only after certificate-chain verification.
+		if response.TLS != nil && len(response.TLS.VerifiedChains) > 0 {
+			result.TLSVersion = tls.VersionName(response.TLS.Version)
+			result.TLSCipherSuite = tls.CipherSuiteName(response.TLS.CipherSuite)
 		}
 		defer response.Body.Close()
 		if expectedBody != "" || len(expectedJSON) > 0 {

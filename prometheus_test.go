@@ -56,7 +56,7 @@ func TestPrometheusMetricValuesAndUniqueSeries(t *testing.T) {
 		}
 		seen[series] = true
 	}
-	if len(seen) != 16 || strings.Count(text, "# TYPE ") != 7 || strings.Count(text, "# HELP ") != 7 {
+	if len(seen) != 16 || strings.Count(text, "# TYPE ") != 8 || strings.Count(text, "# HELP ") != 8 {
 		t.Fatalf("unexpected metric families: %s", text)
 	}
 }
@@ -133,8 +133,8 @@ func (w *metricFailWriter) Write(p []byte) (int, error) {
 }
 
 func TestPrometheusWriteFailures(t *testing.T) {
-	// Fail metadata, a per-target sample, and the final completion metric.
-	for _, limit := range []int{1, 2, 12} {
+	// Fail metadata, a per-target sample, TLS-info metadata, and completion.
+	for _, limit := range []int{1, 2, 12, 13} {
 		if err := writePrometheus(&metricFailWriter{limit: limit}, []CheckResult{{URL: "http://example.test", State: "UP"}}, time.Unix(0, 0)); err == nil {
 			t.Fatalf("missing error at write %d", limit)
 		}

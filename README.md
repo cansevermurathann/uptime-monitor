@@ -610,6 +610,7 @@ All exported metrics are gauges:
 | `uptime_monitor_response_header_duration_seconds` | Existing header/failure timing, converted to seconds |
 | `uptime_monitor_check_duration_seconds` | Existing total check timing, converted to seconds |
 | `uptime_monitor_tls_expiry_timestamp_seconds` | Server leaf expiry Unix time, only when verified TLS was observed |
+| `uptime_monitor_tls_connection_info` | Value 1 with negotiated `version` and `cipher_suite`, only for a verified TLS response |
 | `uptime_monitor_target_state` | One sample of value 1 with the current `state` label |
 | `uptime_monitor_batch_completed_timestamp_seconds` | Batch network-completion Unix time, for detecting stale files |
 
@@ -1245,3 +1246,53 @@ read ahead within its bounded buffer before an excess entry is found.
 Tests cover combined file/stdin/argument boundaries, default overflow,
 pre-request rejection, output-file preservation, ordering, and stopping early
 without draining a long input stream.
+
+## Inspect the negotiated TLS connection
+
+Verified HTTPS observations now include `tls_version` (for example `TLS 1.3`)
+and `tls_cipher_suite` (for example `TLS_AES_128_GCM_SHA256`) in JSON and quoted
+fields in text output. The names come from Go's `crypto/tls` implementation.
+They describe the connection actually negotiated, not every protocol or cipher
+the server supports. With redirects, they describe the final accepted response.
+
+```sh
+./uptime-monitor -json -ca-file local-ca.pem https://localhost:8443/health
+./uptime-monitor -prometheus -ca-file local-ca.pem https://localhost:8443/health
+```
+
+Use your operator-controlled HTTPS endpoint and CA bundle in these commands;
+publicly trusted endpoints do not need `-ca-file`. The Prometheus stdout and
+`-prometheus-file` modes export this optional info gauge:
+
+```text
+uptime_monitor_tls_connection_info{target="https://localhost:8443/health",check_index="1",version="TLS 1.3",cipher_suite="TLS_AES_128_GCM_SHA256"} 1
+```
+
+The sample is emitted only when a TLS response with a verified certificate
+chain was observed. Plain HTTP and failed TLS verification omit the JSON fields
+and metric sample rather than inventing a version, cipher, or zero. An HTTP
+failure such as 503, or a subsequent body-read failure, still retains the
+verified handshake observation. The information does not change UP/DOWN
+classification, enforce a new TLS policy, or weaken certificate verification.
+Existing expiry, latency, and content policies continue to determine the result.
+Only the sanitized target and standard protocol/cipher names are exported;
+certificate subjects, keys, and session secrets are not included.
+
+For a self-contained local demonstration without external endpoints or stored
+keys, run the local-server integration tests:
+
+```sh
+go test -run '^TestTLSNegotiationDetailsFromVerifiedConnections$' -v
+```
+
+The tests generate ephemeral certificates, force TLS 1.2 and TLS 1.3 separately,
+and verify metadata for successful, HTTP-failing, and body-failing requests.
+Additional tests cover text and textfile output, omission for unverified/plain
+connections, duplicate target ordinals, label escaping, and writer failures.
+
+This uses Go's [`tls.ConnectionState`](https://pkg.go.dev/crypto/tls#ConnectionState)
+and standard name helpers, retaining Go 1.24 compatibility. The observability
+work was informed by the TLS-metadata addition in
+[Blackbox Exporter 0.30.0](https://github.com/prometheus/blackbox_exporter/releases/tag/v0.30.0)
+(5 December 2026); this CLI reports protocol and cipher rather than key-exchange
+information.

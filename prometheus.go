@@ -51,6 +51,9 @@ func writePrometheus(out io.Writer, results []CheckResult, completedAt time.Time
 			}
 		}
 	}
+	if err := writeTLSConnectionInfo(out, results); err != nil {
+		return err
+	}
 	_, err := fmt.Fprintf(out, "# HELP uptime_monitor_batch_completed_timestamp_seconds Unix time when the network phase completed.\n# TYPE uptime_monitor_batch_completed_timestamp_seconds gauge\nuptime_monitor_batch_completed_timestamp_seconds %d\n", completedAt.Unix())
 	return err
 }
@@ -59,4 +62,21 @@ func metricFloat(value float64) string { return strconv.FormatFloat(value, 'g', 
 
 func escapeMetricLabel(value string) string {
 	return strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "\n", "\\n").Replace(strings.ToValidUTF8(value, "\uFFFD"))
+}
+
+// An info gauge describes an observed verified handshake; absence is not zero.
+func writeTLSConnectionInfo(out io.Writer, results []CheckResult) error {
+	if _, err := fmt.Fprint(out, "# HELP uptime_monitor_tls_connection_info Negotiated protocol and cipher suite for a verified TLS response.\n# TYPE uptime_monitor_tls_connection_info gauge\n"); err != nil {
+		return err
+	}
+	for i, result := range results {
+		if result.TLSVersion == "" || result.TLSCipherSuite == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(out, "uptime_monitor_tls_connection_info{target=\"%s\",check_index=\"%d\",version=\"%s\",cipher_suite=\"%s\"} 1\n",
+			escapeMetricLabel(result.URL), i+1, escapeMetricLabel(result.TLSVersion), escapeMetricLabel(result.TLSCipherSuite)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
