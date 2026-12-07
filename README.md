@@ -101,6 +101,9 @@ The format check uses Bash on both runners; Go commands use the runner's
 default shell. `.gitattributes` keeps Go, workflow, and Markdown files in LF
 form on checkout, avoiding platform-dependent formatting failures.
 
+A separate Linux/Go 1.27 job runs bounded parser fuzzing and preserves any
+failing corpus for reproduction; see [parser fuzzing in CI](#keep-parser-fuzzing-in-continuous-integration).
+
 The test suite uses local HTTP/TLS servers, generated certificates, temporary
 files, and injected stdin. Service checks do not require access to public
 endpoints. The Windows race tests require a working C compiler; GitHub's
@@ -1382,3 +1385,53 @@ operator-configuration policy consistent with its Reserved entry in the
 [IANA port registry](https://www.iana.org/assignments/service-names-port-numbers).
 Empty explicit ports are rejected as likely configuration mistakes even though
 URL parsing can accept them; this is deliberately stricter than URL syntax.
+
+## Keep parser fuzzing in continuous integration
+
+The `Bounded parser fuzzing` job runs coverage-guided input mutation on every
+push/PR handled by the existing Go checks workflow. Regular `go test` executes
+the seed corpus; this separate Linux/Go 1.27 job goes further by generating
+new inputs for these five targets:
+
+| Fuzz target | Property checked |
+| --- | --- |
+| `FuzzJSONAssertions` | Bounded assertion parsing/evaluation does not panic |
+| `FuzzStrictJSONSurrogatePairs` | UTF-16 pair validity and decoded characters |
+| `FuzzStrictJSONStringRoundTrip` | Valid UTF-8 strings round-trip unchanged |
+| `FuzzTargetAuthority` | Arbitrary parsed URLs do not panic, mutate, or admit unusable ports |
+| `FuzzTargetPortRange` | DNS and IPv6 authorities accept exactly ports 1–65535 |
+
+Each target gets a 10-second mutation budget and two workers. The job stops
+at the first failure. Each invocation has a two-minute overall timeout and a
+10-second failure-minimization budget; the whole job is capped at six minutes.
+Compilation, corpus setup, and shutdown add time beyond the mutation budget.
+The targets parse synthetic values only: they do not contact the supplied hosts
+or use credentials. Arbitrary URL inputs are capped at 8 KiB. Existing seed
+corpus tests still run on both Go versions and operating systems in the race
+matrix. This short CI run is a regression gate, not exhaustive validation.
+
+If Go emits a minimized reproducer under `testdata/fuzz/`, a failed run uploads
+that directory as `fuzz-failures-<run-id>-<attempt>` for seven days. Successful
+runs create no failure artifact. Build errors/timeouts may have no reproducer;
+then only the job logs are available. The artifact action is pinned to a full
+commit SHA, and the workflow retains read-only repository permissions.
+
+Download a failure artifact from the workflow run, restore its target
+directories under `testdata/fuzz/`, and run `go test ./...`. The failing input
+then runs as a normal regression case. For a single input use the rerun command
+printed by Go, such as `go test -run 'FuzzTargetAuthority/<input-hash>'`.
+Fix the implementation, retain the reproducer in the repository, and verify
+both normal tests and the relevant fuzz target before publishing the fix.
+
+For the same local mutation budget as CI, run this command with each target
+name from the table above:
+
+```sh
+go test -run '^$' -fuzz '^FuzzTargetAuthority$' -fuzztime 10s \
+  -fuzzminimizetime 10s -parallel 2 -timeout 2m .
+```
+
+PowerShell users can run each `go test` command separately with one target name.
+For longer local exploration, increase `-fuzztime` and the overall timeout.
+This follows the official [Go fuzzing guide](https://go.dev/doc/security/fuzz/)
+and [artifact upload contract](https://github.com/actions/upload-artifact).

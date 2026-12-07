@@ -73,3 +73,33 @@ jobs:
           promtool check config monitoring/prometheus.yml
           promtool check rules monitoring/alerts.yml
           promtool test rules monitoring/alerts.test.yml
+
+  fuzz:
+    name: Bounded parser fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Mutate JSON and target-authority inputs
+        id: fuzz
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in FuzzJSONAssertions FuzzStrictJSONSurrogatePairs FuzzStrictJSONStringRoundTrip FuzzTargetAuthority FuzzTargetPortRange; do
+            go test -run '^$' -fuzz "^${target}$" -fuzztime 10s \
+              -fuzzminimizetime 10s -parallel 2 -timeout 2m .
+          done
+      - name: Preserve failing corpus
+        if: failure() && steps.fuzz.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: testdata/fuzz/
+          if-no-files-found: ignore
+          retention-days: 7
