@@ -177,6 +177,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 			fmt.Fprintln(diagnostics, "each target must be an HTTP(S) URL without credentials")
 			return 2
 		}
+		if !validTargetAuthority(u) {
+			fmt.Fprintln(diagnostics, "each target must have a valid host and a port from 1 to 65535; IPv6 literals require brackets")
+			return 2
+		}
 		if minimumTLS != 0 && u.Scheme != "https" {
 			fmt.Fprintln(diagnostics, "min-tls-version requires HTTPS targets")
 			return 2

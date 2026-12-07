@@ -1340,3 +1340,45 @@ rejection, isolation from inherited transport settings, validation before any
 network activity, and failure-snapshot publication. The implementation uses
 [`tls.Config.MinVersion`](https://pkg.go.dev/crypto/tls#Config), with no new
 dependencies or change to the Go 1.24 requirement.
+
+## Validate target hosts and ports before requests
+
+Every target is checked before the batch starts, including entries from files,
+stdin, and positional arguments. Explicit ports must be in **1–65535**. Port 0,
+values above 65535, and an explicitly empty port such as `http://example.test:`
+are configuration errors. Omitting the port still uses the scheme's default
+(80 for HTTP, 443 for HTTPS). Leading zeros in an otherwise valid numeric port
+are accepted without rewriting the configured URL.
+
+IPv6 literals require brackets, for example `http://[::1]:8080/health`.
+Bracketed hostnames/IPv4 addresses and unbracketed IPv6 literals are rejected.
+IPv6 zone identifiers retain Go's URL spelling, for example
+`http://[fe80::1%25eth0]:8080/health`. DNS names and ordinary IPv4 hosts keep
+their existing behavior; this validation does not resolve DNS or prove that a
+service is reachable.
+
+An invalid authority rejects the **whole batch** with exit 2, no HTTP requests,
+no result output, and no replacement of an existing `-prometheus-file`
+snapshot. Diagnostics do not include the supplied URL or its query tokens.
+Previously an out-of-range numeric port could pass URL parsing and become a
+runtime DOWN result after other targets had already been checked.
+
+For a local demonstration, keep the Python file server on port 8000 running:
+
+```sh
+./uptime-monitor http://127.0.0.1:8000/ http://127.0.0.1:99999/health
+# Exit 2; neither target is requested.
+```
+
+The validator inspects parsed authority fields without changing the original
+request target. A local-server regression test verifies that encoded path/query
+bytes such as `%2f`, `%26`, `%25`, and `+` reach the server unchanged, while
+reports still omit query strings and fragments. Tests also cover port bounds,
+IPv6 zones, all three input sources, and preservation of previous snapshots.
+
+The implementation uses Go's [`net/url`](https://pkg.go.dev/net/url) and
+[`net/netip`](https://pkg.go.dev/net/netip) packages. Rejecting port 0 is an
+operator-configuration policy consistent with its Reserved entry in the
+[IANA port registry](https://www.iana.org/assignments/service-names-port-numbers).
+Empty explicit ports are rejected as likely configuration mistakes even though
+URL parsing can accept them; this is deliberately stricter than URL syntax.
