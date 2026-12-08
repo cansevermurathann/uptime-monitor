@@ -20,6 +20,7 @@ import (
 )
 
 type CheckResult struct {
+	HTTPVersion     string     `json:"http_version,omitempty"`
 	URL             string     `json:"url"`
 	State           string     `json:"state"`
 	Status          int        `json:"status"`
@@ -66,6 +67,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	deadline := flags.Duration("deadline", 0, "maximum time for the entire request phase (0 disables)")
 	method := flags.String("method", http.MethodGet, "HTTP request method (GET or HEAD)")
 	maxRedirects := flags.Int("max-redirects", 0, "follow up to this many same-origin HTTP redirects (0-10; 0 disables)")
+	expectedHTTPVersion := flags.String("expect-http-version", "", "require observed HTTP version 1.0, 1.1, or 2.0 (empty accepts any)")
 	expectedStatus := flags.Int("expect-status", 0, "require an exact final HTTP status (0 accepts any 2xx)")
 	file := flags.String("file", "", "read one HTTP URL per line (use - for stdin)")
 	maxTargets := flags.Int("max-targets", 1000, "maximum combined targets from arguments and file/stdin (1-10000)")
@@ -91,6 +93,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 			return 2
 		}
 		return 0
+	}
+	if !validHTTPVersionExpectation(*expectedHTTPVersion) {
+		fmt.Fprintln(diagnostics, "expect-http-version must be 1.0, 1.1, or 2.0")
+		return 2
 	}
 	minimumTLS, err := parseMinimumTLSVersion(*minTLSVersion)
 	if err != nil {
@@ -242,10 +248,11 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		defer cancel()
 	}
 	policy := checkPolicy{
-		expectedStatus:  *expectedStatus,
-		maxLatency:      *maxLatency,
-		maxTotalLatency: *maxTotalLatency,
-		certExpiry:      *certExpiry,
+		expectedHTTPVersion: *expectedHTTPVersion,
+		expectedStatus:      *expectedStatus,
+		maxLatency:          *maxLatency,
+		maxTotalLatency:     *maxTotalLatency,
+		certExpiry:          *certExpiry,
 	}
 	results := make([]CheckResult, len(targets))
 	jobs := make(chan int)
@@ -283,20 +290,23 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if *prometheusOutput || snapshot != nil {
 			continue
 		}
-		tlsDetails := ""
+		responseDetails := ""
 		if result.TLSVersion != "" && result.TLSCipherSuite != "" {
-			tlsDetails = fmt.Sprintf(" tls_version=%q tls_cipher_suite=%q", result.TLSVersion, result.TLSCipherSuite)
+			responseDetails = fmt.Sprintf(" tls_version=%q tls_cipher_suite=%q", result.TLSVersion, result.TLSCipherSuite)
+		}
+		if result.HTTPVersion != "" {
+			responseDetails += fmt.Sprintf(" http_version=%q", result.HTTPVersion)
 		}
 		var outputErr error
 		if *jsonOutput {
 			outputErr = json.NewEncoder(out).Encode(result)
 		} else if result.Error != "" {
-			_, outputErr = fmt.Fprintf(out, "DOWN status=%d duration=%s total_duration=%s url=%q error=%q error_kind=%s%s\n", result.Status, elapsed, totalElapsed, target, result.Error, result.ErrorKind, tlsDetails)
+			_, outputErr = fmt.Fprintf(out, "DOWN status=%d duration=%s total_duration=%s url=%q error=%q error_kind=%s%s\n", result.Status, elapsed, totalElapsed, target, result.Error, result.ErrorKind, responseDetails)
 		} else if result.TLSExpiresAt != nil {
 			_, outputErr = fmt.Fprintf(out, "%s status=%d duration=%s total_duration=%s url=%q tls_expires_at=%s%s\n",
-				result.State, result.Status, elapsed, totalElapsed, target, result.TLSExpiresAt.Format(time.RFC3339), tlsDetails)
+				result.State, result.Status, elapsed, totalElapsed, target, result.TLSExpiresAt.Format(time.RFC3339), responseDetails)
 		} else {
-			_, outputErr = fmt.Fprintf(out, "%s status=%d duration=%s total_duration=%s url=%q\n", result.State, result.Status, elapsed, totalElapsed, target)
+			_, outputErr = fmt.Fprintf(out, "%s status=%d duration=%s total_duration=%s url=%q%s\n", result.State, result.Status, elapsed, totalElapsed, target, responseDetails)
 		}
 		if outputErr != nil {
 			fmt.Fprintln(diagnostics, "write results:", outputErr)
@@ -430,6 +440,7 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 			result.Error = "request canceled"
 		}
 	} else {
+		result.HTTPVersion = observedHTTPVersion(response)
 		result.Status = response.StatusCode
 		if len(expectedHeaders) > 0 {
 			matches := headersMatch(response.Header, expectedHeaders)

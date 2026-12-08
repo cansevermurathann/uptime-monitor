@@ -88,6 +88,44 @@ JSON output uses the same exit codes as text output. Output write failures
 return exit code 2 and write a diagnostic to stderr.
 
 
+## Detect HTTP protocol regressions
+
+The optional `-expect-http-version` accepts `1.0`, `1.1`, or `2.0` and compares
+that value with the protocol of the final accepted response:
+
+```sh
+./uptime-monitor -json -expect-http-version 2.0 https://example.com/health
+./uptime-monitor -ca-file internal-ca.pem -expect-http-version 2.0 https://service.internal/health
+```
+
+This catches a service or reverse proxy silently falling back from HTTP/2 to
+HTTP/1.1 while still returning 200. It observes normal Go transport negotiation;
+it does not force a protocol, weaken certificate verification, or enable h2c or
+HTTP/3. With the standard transport, HTTP/2 is negotiated over HTTPS. Without
+this option, all supported HTTP versions remain acceptable. Invalid values fail
+with exit code 2 before any requests are sent.
+
+Text output includes `http_version="HTTP/1.1"` or the observed version. JSON
+adds `http_version` (for example, `"HTTP/2.0"`). The observation is retained for
+non-success status codes and body-read failures, but omitted when a connection
+or TLS failure prevents an accepted response. Redirects use the final response
+under the configured redirect policy. An otherwise successful response using
+the wrong version becomes `MISMATCH` with exit code 1. Request/body-read errors
+and rejected status codes remain `DOWN`; version mismatches take precedence
+over latency and certificate-expiry warnings.
+
+Prometheus output and `.prom` snapshots include an info gauge only for observed
+versions, alongside the existing success and state metrics:
+
+```text
+uptime_monitor_http_version_info{target="https://service.internal/health",check_index="1",version="HTTP/2.0"} 1
+```
+
+Local tests use verified TLS servers with and without HTTP/2, a plain HTTP
+server, redirects, failure responses, and metric snapshots. Protocol fields
+come from Go's parsed response version numbers, rather than a response header.
+See the [net/http response documentation](https://pkg.go.dev/net/http#Response).
+
 ## Check services concurrently
 
 Use `-concurrency 4` to run up to four requests at once. The allowed range is
@@ -500,7 +538,7 @@ policy evaluator then selects the final state in this order:
 | --- | --- | --- |
 | 1 | Request or body-read error | DOWN; preserve the error and any received status |
 | 2 | HTTP status does not meet the configured status policy | DOWN |
-| 3 | An evaluated response header, body or JSON assertion is false | MISMATCH |
+| 3 | An HTTP version expectation or evaluated response header, body or JSON assertion does not match | MISMATCH |
 | 4 | Header or total duration strictly exceeds its enabled budget | SLOW |
 | 5 | Server leaf expiry is at or before the enabled renewal window | EXPIRING |
 | 6 | All enabled checks pass | UP |
@@ -649,6 +687,7 @@ All exported metrics are gauges:
 | `uptime_monitor_response_header_duration_seconds` | Existing header/failure timing, converted to seconds |
 | `uptime_monitor_check_duration_seconds` | Existing total check timing, converted to seconds |
 | `uptime_monitor_tls_expiry_timestamp_seconds` | Server leaf expiry Unix time, only when verified TLS was observed |
+| `uptime_monitor_http_version_info` | Value 1 with the observed HTTP `version`; omitted when no response version was observed |
 | `uptime_monitor_tls_connection_info` | Value 1 with negotiated `version` and `cipher_suite`, only for a verified TLS response |
 | `uptime_monitor_target_state` | One sample of value 1 with the current `state` label |
 | `uptime_monitor_batch_completed_timestamp_seconds` | Batch network-completion Unix time, for detecting stale files |

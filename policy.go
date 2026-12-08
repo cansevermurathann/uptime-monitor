@@ -3,10 +3,11 @@ package main
 import "time"
 
 type checkPolicy struct {
-	expectedStatus  int
-	maxLatency      time.Duration
-	maxTotalLatency time.Duration
-	certExpiry      time.Duration
+	expectedHTTPVersion string
+	expectedStatus      int
+	maxLatency          time.Duration
+	maxTotalLatency     time.Duration
+	certExpiry          time.Duration
 }
 
 // apply evaluates a completed observation using already validated settings.
@@ -24,7 +25,8 @@ func (p checkPolicy) apply(result CheckResult, now time.Time) CheckResult {
 		return result
 	}
 	result.State = "UP"
-	if (result.HeadersMatch != nil && !*result.HeadersMatch) ||
+	if (p.expectedHTTPVersion != "" && result.HTTPVersion != "HTTP/"+p.expectedHTTPVersion) ||
+		(result.HeadersMatch != nil && !*result.HeadersMatch) ||
 		(result.BodyMatches != nil && !*result.BodyMatches) ||
 		(result.JSONMatches != nil && !*result.JSONMatches) {
 		result.State = "MISMATCH"
