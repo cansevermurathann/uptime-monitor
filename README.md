@@ -36,6 +36,42 @@ and 130 for a canceled network phase.
 Tests use local HTTP servers for successful responses, redirects, server
 errors, timeout cancellation, and continued checking after a failure.
 
+## Identify a binary before reporting a problem
+
+```sh
+go build -o uptime-monitor .
+./uptime-monitor -version
+```
+
+On Windows, use `.\uptime-monitor.exe -version`. The command prints one JSON
+object to stdout and exits with code 0, without loading targets, reading stdin,
+opening configuration files, or sending requests. Like other flags, `-version`
+must precede positional URLs. Unknown flags and malformed flag values still
+return exit code 2; other check options are ignored after successful flag parsing.
+Output write failures return 2 and a diagnostic on stderr.
+
+Example (values depend on your build):
+
+```json
+{"name":"uptime-monitor","version":"devel","revision":"<full-git-commit>","modified":false,"go_version":"go1.27.4","os":"linux","arch":"amd64"}
+```
+
+Include this output in a bug report to identify the compiler, platform and source
+revision used by the executable. The version comes from Go's embedded module
+version (which may be a pseudo-version), falling back to `devel` when no module
+version is embedded. `revision` and `modified` come
+from embedded VCS metadata: `modified: true` means the build included an unclean
+checkout; `false` means it was clean at build time. When metadata is unavailable
+(for example, a source archive or `go build -buildvcs=false`), those fields are
+omitted, rather than claiming a clean revision. These are descriptive build
+metadata, not a cryptographic authenticity check. Only these documented fields
+are exposed; arbitrary build settings, module paths and linker flags are excluded.
+
+Unit tests cover metadata fallback, output errors, and skipping target I/O.
+The race test suite also builds and executes a native binary and checks its
+embedded revision and dirty status against Git on Linux and Windows (skipped
+when Git or a checkout revision is unavailable).
+
 ## Machine-readable output
 
 Add `-json` to emit one JSON object per target, in input order:

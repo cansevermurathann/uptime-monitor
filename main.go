@@ -73,6 +73,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	summary := flags.Bool("summary", false, "write batch result counts to stderr after per-target output")
 	prometheusFile := flags.String("prometheus-file", "", "publish completed Prometheus snapshots to a .prom file (no stdout)")
 	prometheusOutput := flags.Bool("prometheus", false, "write Prometheus text exposition for textfile collectors")
+	showVersion := flags.Bool("version", false, "print JSON build provenance and exit without checking targets")
 	jsonOutput := flags.Bool("json", false, "write one JSON object per target")
 	maxHeaderBytes := flags.Int64("max-header-bytes", 64*1024, "maximum response-header bytes per target (1-16777216; default 65536)")
 	maxTotalLatency := flags.Duration("max-total-latency", 0, "fail successful checks above this total check duration (0 disables)")
@@ -83,6 +84,13 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 			return 0
 		}
 		return 2
+	}
+	if *showVersion {
+		if err := writeVersion(out); err != nil {
+			fmt.Fprintln(diagnostics, "write version:", err)
+			return 2
+		}
+		return 0
 	}
 	minimumTLS, err := parseMinimumTLSVersion(*minTLSVersion)
 	if err != nil {
