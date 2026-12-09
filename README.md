@@ -98,8 +98,10 @@ See the [official release history](https://go.dev/doc/devel/release). Even a
 standard-library-only application needs a patched compiler and a rebuilt binary.
 The `go.mod` minimum is 1.26.12, with preferred toolchain 1.27.5.
 
-CI tests the latest patches in the two supported branches, Go 1.26 and 1.27.
-`check-latest: true` refreshes setup-go's version resolution. `GOTOOLCHAIN=local`
+CI pins the verified security patches **1.26.12** and **1.27.5** in the two
+supported branches. Explicit patch versions avoid selecting an older release
+when setup-go's version manifest lags behind go.dev; `check-latest: true`
+refreshes version resolution. Review these pins when Go publishes security updates. `GOTOOLCHAIN=local`
 ensures each job uses its selected compiler, rather than silently switching to
 the module's preferred version. An older selected compiler fails visibly.
 
@@ -209,8 +211,8 @@ code with `go vet`, and builds the CLI. Every push and pull request targeting
 
 | Runner | Go versions | Validation |
 | --- | --- | --- |
-| Linux (`ubuntu-latest`) | 1.26.x, 1.27.x | Formatting, race-enabled local-server tests, vet, build |
-| Windows (`windows-latest`) | 1.26.x, 1.27.x | Same checks, plus executing `uptime-monitor.exe -help` in PowerShell |
+| Linux (`ubuntu-latest`) | 1.26.12, 1.27.5 | Formatting, race-enabled local-server tests, vet, build |
+| Windows (`windows-latest`) | 1.26.12, 1.27.5 | Same checks, plus executing `uptime-monitor.exe -help` in PowerShell |
 
 Each runner builds and tests natively. The Windows executable check verifies
 that the built program starts successfully and exposes its target-list option.
