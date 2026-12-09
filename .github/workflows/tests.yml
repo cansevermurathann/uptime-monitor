@@ -7,6 +7,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  # Exercise the selected matrix compiler instead of silently downloading another.
+  GOTOOLCHAIN: local
 jobs:
   checks:
     name: Go ${{ matrix.go }} on ${{ matrix.os }}
@@ -15,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go: ['1.24.x', '1.27.x']
+        go: ['1.26.x', '1.27.x']
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -24,6 +27,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ matrix.go }}
+          check-latest: true
           cache: false
       - name: Check formatting
         shell: bash
@@ -85,6 +89,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.27.x'
+          check-latest: true
           cache: false
       - name: Mutate JSON and target-authority inputs
         id: fuzz
@@ -103,3 +108,35 @@ jobs:
           path: testdata/fuzz/
           if-no-files-found: ignore
           retention-days: 7
+
+  vulnerability-check:
+    name: Source and binary vulnerabilities on Go ${{ matrix.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.26.x', '1.27.x']
+    env:
+      GOBIN: ${{ runner.temp }}/security-tools
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ matrix.go }}
+          check-latest: true
+          cache: false
+      - name: Show selected compiler and install pinned scanner
+        run: |
+          go version
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - name: Check reachable source vulnerabilities
+        run: '"$GOBIN/govulncheck" -show verbose ./...'
+      - name: Build the binary and show its compiler provenance
+        run: |
+          go build -o uptime-monitor .
+          ./uptime-monitor -version
+      - name: Check the compiled binary
+        run: '"$GOBIN/govulncheck" -mode binary -show verbose ./uptime-monitor'

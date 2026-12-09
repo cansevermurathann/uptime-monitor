@@ -5,7 +5,9 @@ the HTTP status and time to response headers for each configured URL.
 
 ## Install and run
 
-Install Go 1.24 or newer, clone this repository, and build the executable.
+Install Go 1.27.5 or a newer patched release, clone this repository, and build
+the executable. The minimum supported compiler is Go 1.26.12; the module
+prefers Go 1.27.5. Go 1.24 and 1.25 are no longer supported.
 
 ```sh
 go build -o uptime-monitor .
@@ -53,7 +55,7 @@ Output write failures return 2 and a diagnostic on stderr.
 Example (values depend on your build):
 
 ```json
-{"name":"uptime-monitor","version":"devel","revision":"<full-git-commit>","modified":false,"go_version":"go1.27.4","os":"linux","arch":"amd64"}
+{"name":"uptime-monitor","version":"devel","revision":"<full-git-commit>","modified":false,"go_version":"go1.27.5","os":"linux","arch":"amd64"}
 ```
 
 Include this output in a bug report to identify the compiler, platform and source
@@ -87,6 +89,47 @@ Body-read failures retain the HTTP status already received.
 JSON output uses the same exit codes as text output. Output write failures
 return exit code 2 and write a diagnostic to stderr.
 
+
+## Check compiler and dependency vulnerabilities
+
+Go 1.27.5 and 1.26.12, released on **8 December 2026**, include security fixes
+for `net/http`; 1.27.5 also fixes `encoding/json`. This CLI uses both packages.
+See the [official release history](https://go.dev/doc/devel/release). Even a
+standard-library-only application needs a patched compiler and a rebuilt binary.
+The `go.mod` minimum is 1.26.12, with preferred toolchain 1.27.5.
+
+CI tests the latest patches in the two supported branches, Go 1.26 and 1.27.
+`check-latest: true` refreshes setup-go's version resolution. `GOTOOLCHAIN=local`
+ensures each job uses its selected compiler, rather than silently switching to
+the module's preferred version. An older selected compiler fails visibly.
+
+Two additional Linux jobs install **govulncheck v1.10.0**, independently of the
+application module, and scan both reachable source code and the built binary.
+Reproduce locally with a patched Go installation (PowerShell users can invoke
+`govulncheck.exe` and `.\uptime-monitor.exe`):
+
+```sh
+go version
+go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+govulncheck -show verbose ./...
+go build -o uptime-monitor .
+./uptime-monitor -version
+govulncheck -mode binary -show verbose ./uptime-monitor
+```
+
+The scanner executable must be on PATH (normally `go env GOPATH` plus `/bin`).
+CI invokes its explicit installation path. The scanner adds no runtime
+requirement or application module dependency. Both checks use the current Go
+vulnerability database. Findings, scanner errors and database/network failures
+fail CI; they are not ignored. Plain-text output preserves govulncheck's nonzero
+exit status on findings (JSON/SARIF output has different exit semantics).
+
+A successful scan means no affecting **known** vulnerability was reported for
+that database, compiler and build configuration at scan time. Source analysis
+and binary symbol analysis complement each other; binary reports can be more
+conservative and omit call stacks. This is not proof that the software has no
+vulnerabilities. See [Go vulnerability management](https://go.dev/doc/security/vuln/)
+and the [scanner documentation](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck).
 
 ## Detect HTTP protocol regressions
 
@@ -166,14 +209,17 @@ code with `go vet`, and builds the CLI. Every push and pull request targeting
 
 | Runner | Go versions | Validation |
 | --- | --- | --- |
-| Linux (`ubuntu-latest`) | 1.24.x, 1.27.x | Formatting, race-enabled local-server tests, vet, build |
-| Windows (`windows-latest`) | 1.24.x, 1.27.x | Same checks, plus executing `uptime-monitor.exe -help` in PowerShell |
+| Linux (`ubuntu-latest`) | 1.26.x, 1.27.x | Formatting, race-enabled local-server tests, vet, build |
+| Windows (`windows-latest`) | 1.26.x, 1.27.x | Same checks, plus executing `uptime-monitor.exe -help` in PowerShell |
 
 Each runner builds and tests natively. The Windows executable check verifies
 that the built program starts successfully and exposes its target-list option.
 The format check uses Bash on both runners; Go commands use the runner's
 default shell. `.gitattributes` keeps Go, workflow, and Markdown files in LF
 form on checkout, avoiding platform-dependent formatting failures.
+
+Two additional Linux jobs scan source and binaries with govulncheck on Go 1.26
+and 1.27; see [vulnerability checks](#check-compiler-and-dependency-vulnerabilities).
 
 A separate Linux/Go 1.27 job runs bounded parser fuzzing and preserves any
 failing corpus for reproduction; see [parser fuzzing in CI](#keep-parser-fuzzing-in-continuous-integration).
@@ -1276,8 +1322,8 @@ printf '%s\n' '{"status":"\ud800"}' > unicode-health.json
 The stricter policy follows the interoperability concern in
 [RFC 8259 section 8.2](https://www.rfc-editor.org/rfc/rfc8259#section-8.2) and the
 ambiguity discussion in Go's [JSON API article](https://go.dev/blog/jsonv2)
-(4 November 2026). It remains compatible with Go 1.24 using only the standard
-library. Tests cover response matching, validation before requests, privacy,
+(4 November 2026). The implementation uses only the standard library; the supported compiler
+baseline is documented in the installation section. Tests cover response matching, validation before requests, privacy,
 valid supplementary characters, and escaped literals. Two fuzz targets check
 UTF-16 pair validity against `unicode/utf16` and round trips of valid UTF-8 strings:
 
@@ -1369,7 +1415,7 @@ Additional tests cover text and textfile output, omission for unverified/plain
 connections, duplicate target ordinals, label escaping, and writer failures.
 
 This uses Go's [`tls.ConnectionState`](https://pkg.go.dev/crypto/tls#ConnectionState)
-and standard name helpers, retaining Go 1.24 compatibility. The observability
+and standard name helpers, without external runtime dependencies. The observability
 work was informed by the TLS-metadata addition in
 [Blackbox Exporter 0.30.0](https://github.com/prometheus/blackbox_exporter/releases/tag/v0.30.0)
 (5 December 2026); this CLI reports protocol and cipher rather than key-exchange
@@ -1417,7 +1463,7 @@ and 1.3 minimums. Tests also verify mTLS/CA compatibility, untrusted-certificate
 rejection, isolation from inherited transport settings, validation before any
 network activity, and failure-snapshot publication. The implementation uses
 [`tls.Config.MinVersion`](https://pkg.go.dev/crypto/tls#Config), with no new
-dependencies or change to the Go 1.24 requirement.
+runtime dependencies.
 
 ## Validate target hosts and ports before requests
 
