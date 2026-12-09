@@ -6,7 +6,10 @@ import (
 	"strings"
 )
 
-type headerExpectation struct{ name, value string }
+type headerExpectation struct {
+	name, value string
+	mediaType   bool
+}
 
 // Validate before any network request; never include supplied values in errors.
 func parseHeaderExpectations(raw []string) ([]headerExpectation, error) {
@@ -22,7 +25,7 @@ func parseHeaderExpectations(raw []string) ([]headerExpectation, error) {
 				return nil, errors.New("expect-header value contains an invalid control character")
 			}
 		}
-		expectations = append(expectations, headerExpectation{http.CanonicalHeaderKey(name), value})
+		expectations = append(expectations, headerExpectation{name: http.CanonicalHeaderKey(name), value: value})
 	}
 	return expectations, nil
 }
@@ -41,10 +44,16 @@ func validHeaderName(name string) bool {
 	return true
 }
 
-// Match each expectation against a complete field value. Do not split on commas:
-// commas are meaningful inside some values, such as dates and quoted strings.
+// Exact expectations match complete field values without splitting commas.
+// Media-type expectations instead validate one Content-Type and its parameters.
 func headersMatch(headers http.Header, expectations []headerExpectation) bool {
 	for _, expected := range expectations {
+		if expected.mediaType {
+			if !contentTypeMatches(headers, expected.value) {
+				return false
+			}
+			continue
+		}
 		found := false
 		for _, actual := range headers.Values(expected.name) {
 			if strings.Trim(actual, " \t") == expected.value {

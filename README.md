@@ -90,6 +90,48 @@ JSON output uses the same exit codes as text output. Output write failures
 return exit code 2 and write a diagnostic to stderr.
 
 
+## Check response content types without brittle parameter matching
+
+A reverse proxy or login page can return HTTP 200 while serving HTML instead
+of an API response. Require a concrete media type with `-expect-content-type`:
+
+```sh
+./uptime-monitor -json -expect-content-type application/json https://example.com/health
+./uptime-monitor -json -expect-content-type application/json \
+  -expect-json '{"pointer":"/status","value":"healthy"}' https://example.com/health
+```
+
+The first command checks response headers only. It accepts `application/json`
+and `Application/JSON; charset=utf-8`, with any valid MIME parameters. It rejects
+HTML, a missing Content-Type, malformed parameters, repeated Content-Type fields
+(even identical ones), and comma-separated lists. Media types are exact after
+case normalization: `application/problem+json` does not equal `application/json`.
+The option does not add an Accept request header, parse or sniff the body, or
+verify the charset. Combine it with `-expect-json` for payload validation.
+
+The expected value must be one concrete `type/subtype`, without wildcards,
+parameters, line breaks or more than 256 bytes. Empty disables the expectation.
+Invalid expectations return exit code 2 before requests. Response parameter
+parsing uses Go's [mime.ParseMediaType](https://pkg.go.dev/mime#ParseMediaType)
+and requires a successful parse, including parameters.
+
+An otherwise successful response with a mismatching type becomes `MISMATCH`
+and exits 1. JSON `headers_match` is the combined result of this media-type
+expectation and all exact `-expect-header` assertions; it is omitted when none
+are enabled or no response was accepted. Exact header matching remains exact:
+`-expect-header 'Content-Type:application/json'` still rejects a charset suffix.
+Both constraints must pass if supplied together. Status and body-read failures
+retain `DOWN` precedence; mismatches precede latency and expiry warnings.
+
+The option works for GET and HEAD and inspects the final response under the
+redirect policy. Text output shows the result state; Prometheus and `.prom`
+snapshots reflect it through the existing success/state metrics. Raw response
+header values are never added to output or metric labels.
+
+Local HTTP tests cover parameter handling, duplicate and missing fields,
+preflight validation, GET/HEAD, redirects, combined JSON/header checks,
+body-read failures, output privacy and metric snapshots.
+
 ## Check compiler and dependency vulnerabilities
 
 Go 1.27.5 and 1.26.12, released on **8 December 2026**, include security fixes

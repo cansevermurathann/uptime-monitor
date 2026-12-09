@@ -57,6 +57,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		expectedJSONRaw = append(expectedJSONRaw, value)
 		return nil
 	})
+	expectedContentType := flags.String("expect-content-type", "", "require a response media type such as application/json, ignoring valid parameters")
 	expectedBody := flags.String("expect-body", "", "require a literal substring in the first 64 KiB of a GET response")
 	certExpiry := flags.Duration("cert-expiry", 0, "fail HTTPS checks when the leaf certificate expires within this duration (0 disables)")
 	clientCert := flags.String("client-cert", "", "PEM client certificate chain for mutual TLS")
@@ -123,6 +124,14 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	if err != nil {
 		fmt.Fprintln(diagnostics, err)
 		return 2
+	}
+	contentTypeExpectation, err := parseContentTypeExpectation(*expectedContentType)
+	if err != nil {
+		fmt.Fprintln(diagnostics, err)
+		return 2
+	}
+	if contentTypeExpectation != nil {
+		expectedHeaders = append(expectedHeaders, *contentTypeExpectation)
 	}
 	var expectedJSON jsonExpectations
 	if len(expectedJSONRaw) > 0 && *method != http.MethodGet {
