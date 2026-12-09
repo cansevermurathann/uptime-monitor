@@ -117,8 +117,6 @@ jobs:
       fail-fast: false
       matrix:
         go: ['1.26.x', '1.27.x']
-    env:
-      GOBIN: ${{ runner.temp }}/security-tools
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -131,12 +129,12 @@ jobs:
       - name: Show selected compiler and install pinned scanner
         run: |
           go version
-          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          GOBIN="$RUNNER_TEMP/security-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
       - name: Check reachable source vulnerabilities
-        run: '"$GOBIN/govulncheck" -show verbose ./...'
+        run: '"$RUNNER_TEMP/security-tools/govulncheck" -show verbose ./...'
       - name: Build the binary and show its compiler provenance
         run: |
           go build -o uptime-monitor .
           ./uptime-monitor -version
       - name: Check the compiled binary
-        run: '"$GOBIN/govulncheck" -mode binary -show verbose ./uptime-monitor'
+        run: '"$RUNNER_TEMP/security-tools/govulncheck" -mode binary -show verbose ./uptime-monitor'
