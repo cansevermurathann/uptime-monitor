@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"os/signal"
@@ -20,20 +21,21 @@ import (
 )
 
 type CheckResult struct {
-	HTTPVersion     string     `json:"http_version,omitempty"`
-	URL             string     `json:"url"`
-	State           string     `json:"state"`
-	Status          int        `json:"status"`
-	DurationMS      float64    `json:"duration_ms"`
-	TotalDurationMS float64    `json:"total_duration_ms"`
-	Error           string     `json:"error,omitempty"`
-	ErrorKind       string     `json:"error_kind,omitempty"`
-	TLSVersion      string     `json:"tls_version,omitempty"`
-	TLSCipherSuite  string     `json:"tls_cipher_suite,omitempty"`
-	TLSExpiresAt    *time.Time `json:"tls_expires_at,omitempty"`
-	HeadersMatch    *bool      `json:"headers_match,omitempty"`
-	JSONMatches     *bool      `json:"json_matches,omitempty"`
-	BodyMatches     *bool      `json:"body_matches,omitempty"`
+	ConnectionReused *bool      `json:"connection_reused,omitempty"`
+	HTTPVersion      string     `json:"http_version,omitempty"`
+	URL              string     `json:"url"`
+	State            string     `json:"state"`
+	Status           int        `json:"status"`
+	DurationMS       float64    `json:"duration_ms"`
+	TotalDurationMS  float64    `json:"total_duration_ms"`
+	Error            string     `json:"error,omitempty"`
+	ErrorKind        string     `json:"error_kind,omitempty"`
+	TLSVersion       string     `json:"tls_version,omitempty"`
+	TLSCipherSuite   string     `json:"tls_cipher_suite,omitempty"`
+	TLSExpiresAt     *time.Time `json:"tls_expires_at,omitempty"`
+	HeadersMatch     *bool      `json:"headers_match,omitempty"`
+	JSONMatches      *bool      `json:"json_matches,omitempty"`
+	BodyMatches      *bool      `json:"body_matches,omitempty"`
 }
 
 func run(args []string, out, diagnostics io.Writer) int {
@@ -306,6 +308,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if result.HTTPVersion != "" {
 			responseDetails += fmt.Sprintf(" http_version=%q", result.HTTPVersion)
 		}
+		if result.ConnectionReused != nil {
+			responseDetails += fmt.Sprintf(" connection_reused=%t", *result.ConnectionReused)
+		}
 		var outputErr error
 		if *jsonOutput {
 			outputErr = json.NewEncoder(out).Encode(result)
@@ -426,7 +431,9 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 	defer func() {
 		result.TotalDurationMS = float64(time.Since(started)) / float64(time.Millisecond)
 	}()
-	request, err := http.NewRequestWithContext(ctx, method, target, nil)
+	connection := &connectionObservation{}
+	tracedContext := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: connection.gotConn})
+	request, err := http.NewRequestWithContext(tracedContext, method, target, nil)
 	var response *http.Response
 	if err == nil {
 		response, err = client.Do(request)
@@ -438,7 +445,7 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 	displayURL.ForceQuery = false
 	displayURL.Fragment = ""
 	displayURL.RawFragment = ""
-	result = CheckResult{URL: displayURL.String(), State: "UP", DurationMS: float64(elapsed) / float64(time.Millisecond)}
+	result = CheckResult{URL: displayURL.String(), State: "UP", DurationMS: float64(elapsed) / float64(time.Millisecond), ConnectionReused: connection.snapshot()}
 	if err != nil {
 		result.State = "DOWN"
 		result.Error = "request failed"

@@ -14,10 +14,11 @@ import (
 )
 
 func TestPrometheusMetricValuesAndUniqueSeries(t *testing.T) {
+	newConnection, reusedConnection := false, true
 	var out bytes.Buffer
 	results := []CheckResult{
-		{URL: "https://example.test/health", State: "UP", Status: 204, HTTPVersion: "HTTP/2.0", DurationMS: 125, TotalDurationMS: 250},
-		{URL: "https://example.test/health", State: "MISMATCH", Status: 200, HTTPVersion: "HTTP/1.1", DurationMS: 500, TotalDurationMS: 750},
+		{URL: "https://example.test/health", State: "UP", ConnectionReused: &newConnection, Status: 204, HTTPVersion: "HTTP/2.0", DurationMS: 125, TotalDurationMS: 250},
+		{URL: "https://example.test/health", State: "MISMATCH", ConnectionReused: &reusedConnection, Status: 200, HTTPVersion: "HTTP/1.1", DurationMS: 500, TotalDurationMS: 750},
 		{URL: "https://example.test/offline", State: "DOWN", Error: "private-error-marker", DurationMS: 1000, TotalDurationMS: 1000},
 	}
 	if err := writePrometheus(&out, results, time.Unix(1800000000, 0)); err != nil {
@@ -56,7 +57,7 @@ func TestPrometheusMetricValuesAndUniqueSeries(t *testing.T) {
 		}
 		seen[series] = true
 	}
-	if len(seen) != 18 || strings.Count(text, "# TYPE ") != 9 || strings.Count(text, "# HELP ") != 9 {
+	if len(seen) != 20 || strings.Count(text, "# TYPE ") != 10 || strings.Count(text, "# HELP ") != 10 {
 		t.Fatalf("unexpected metric families: %s", text)
 	}
 }

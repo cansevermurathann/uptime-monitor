@@ -90,6 +90,57 @@ JSON output uses the same exit codes as text output. Output write failures
 return exit code 2 and write a diagnostic to stderr.
 
 
+## Interpret latency with connection reuse observations
+
+A reused transport connection avoids some connection setup work, so two checks
+with the same response time budget may have different setup costs. Each check
+now records the last successful connection acquisition using Go's
+[`httptrace.GotConn`](https://pkg.go.dev/net/http/httptrace#ClientTrace) hook.
+No new flag is needed:
+
+```sh
+./uptime-monitor -json -method HEAD http://localhost:8000/ http://localhost:8000/
+```
+
+JSON includes `connection_reused: false` for a newly acquired connection and
+`true` when the connection was used previously. Text output includes the same
+boolean. The value is omitted when no acquisition was observed, including
+connection/TLS failures before acquisition, cancellation before a request, or a
+custom transport without trace hooks. It can still be present when a later
+request or body-read error makes the check DOWN. This is diagnostic metadata;
+it does not change result states, exit codes or latency policy.
+
+For a deterministic local reuse demo, use a keep-alive HTTP/1.1 server that
+returns 204, or the HTTP/2 server in the automated tests. A server that closes
+connections can produce two `false` observations, so the example does not
+promise reuse. Each CLI invocation owns a fresh transport: connections are
+shared within its batch, never across separate program runs. HTTP/2 can reuse
+a connection concurrently, without an idle interval. A transport connection
+may be to an environment-configured HTTP proxy; no peer addresses are exposed.
+
+Redirects and automatic transport retries may acquire more than one connection.
+The value describes the **last acquisition observed when the request outcome is
+recorded after `Client.Do` returns**, not a summary of every hop or attempt.
+It is copied into the result at that point; later trace events cannot mutate output. Hooks use per-check synchronized
+state, preserve any existing caller trace hooks, and retain no sockets or raw
+connection details. Concurrent results are still emitted in input order.
+
+Prometheus output and `.prom` snapshots expose the same observation:
+
+```text
+uptime_monitor_connection_reused{target="https://service.internal/health",check_index="1"} 0
+uptime_monitor_connection_reused{target="https://service.internal/health",check_index="2"} 1
+```
+
+Samples are omitted for unknown observations; zero specifically means a new
+connection was observed. Existing duration metrics retain their meanings.
+Local tests cover HTTP/1.1 and verified HTTP/2 reuse, server-requested closes,
+redirects, absent observations, body failures, composed hooks, concurrent
+snapshots and all output modes. This work was informed by Go's
+[Better HTTP/1 connection reuse](https://go.dev/blog/http-connection-reuse)
+article (14 October 2026); the monitor observes transport behavior rather than
+forcing reuse or draining unbounded response bodies.
+
 ## Check response content types without brittle parameter matching
 
 A reverse proxy or login page can return HTTP 200 while serving HTML instead
@@ -777,6 +828,7 @@ All exported metrics are gauges:
 | `uptime_monitor_response_header_duration_seconds` | Existing header/failure timing, converted to seconds |
 | `uptime_monitor_check_duration_seconds` | Existing total check timing, converted to seconds |
 | `uptime_monitor_tls_expiry_timestamp_seconds` | Server leaf expiry Unix time, only when verified TLS was observed |
+| `uptime_monitor_connection_reused` | 1 for the last observed reused connection, 0 for a new one; no sample when unknown |
 | `uptime_monitor_http_version_info` | Value 1 with the observed HTTP `version`; omitted when no response version was observed |
 | `uptime_monitor_tls_connection_info` | Value 1 with negotiated `version` and `cipher_suite`, only for a verified TLS response |
 | `uptime_monitor_target_state` | One sample of value 1 with the current `state` label |

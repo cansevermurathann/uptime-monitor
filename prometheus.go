@@ -31,6 +31,15 @@ func writePrometheus(out io.Writer, results []CheckResult, completedAt time.Time
 			}
 			return strconv.FormatInt(r.TLSExpiresAt.Unix(), 10)
 		}, false},
+		{"uptime_monitor_connection_reused", "Whether the last acquired connection was reused (1) or new (0); absent when not observed.", func(r CheckResult) string {
+			if r.ConnectionReused == nil {
+				return ""
+			}
+			if *r.ConnectionReused {
+				return "1"
+			}
+			return "0"
+		}, false},
 		{"uptime_monitor_target_state", "Current result state; one sample with value 1 per configured target.", func(r CheckResult) string { return "1" }, true},
 	}
 	for _, metric := range metrics {
