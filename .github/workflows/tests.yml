@@ -37,7 +37,8 @@ jobs:
       - name: Analyze
         run: go vet ./...
       - name: Build
-        run: go build ./...
+        shell: bash
+        run: go build -o "uptime-monitor$(go env GOEXE)" .
 
       - name: Run the Windows executable
         if: runner.os == 'Windows'
@@ -138,3 +139,40 @@ jobs:
           ./uptime-monitor -version
       - name: Check the compiled binary
         run: '"$RUNNER_TEMP/security-tools/govulncheck" -mode binary -show verbose ./uptime-monitor'
+
+  distribution:
+    name: Portable CLI archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          check-latest: true
+          cache: false
+      - name: Build Linux and Windows archives
+        run: go run ./cmd/dist -out "$RUNNER_TEMP/uptime-dist"
+      - name: Verify checksums and run the packaged Linux CLI
+        run: |
+          cd "$RUNNER_TEMP/uptime-dist"
+          sha256sum --check SHA256SUMS
+          mkdir "$RUNNER_TEMP/unpacked-linux" "$RUNNER_TEMP/unpacked-windows"
+          tar -xzf uptime-monitor_linux_amd64.tar.gz -C "$RUNNER_TEMP/unpacked-linux"
+          unzip -q uptime-monitor_windows_amd64.zip -d "$RUNNER_TEMP/unpacked-windows"
+          "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" -version
+          "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" -help
+      - name: Scan both packaged binaries
+        run: |
+          GOBIN="$RUNNER_TEMP/security-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$RUNNER_TEMP/security-tools/govulncheck" -mode binary "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor"
+          "$RUNNER_TEMP/security-tools/govulncheck" -mode binary "$RUNNER_TEMP/unpacked-windows/uptime-monitor/uptime-monitor.exe"
+      - name: Upload verified archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: uptime-monitor-${{ github.sha }}
+          path: ${{ runner.temp }}/uptime-dist/*
+          if-no-files-found: error
+          retention-days: 7

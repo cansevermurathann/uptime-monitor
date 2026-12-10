@@ -1,3 +1,6 @@
 /uptime-monitor
 /uptime-monitor.exe
 /request-headers.local.json
+
+/dist/
+.uptime-dist-*/

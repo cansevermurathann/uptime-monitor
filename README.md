@@ -3,6 +3,67 @@
 A Go command-line tool for checking HTTP service availability once. It reports
 the HTTP status and time to response headers for each configured URL.
 
+## Download a verified build
+
+Each successful [Go checks workflow](https://github.com/cansevermurathann/uptime-monitor/actions/workflows/tests.yml)
+creates a `uptime-monitor-<commit SHA>` artifact containing:
+
+- `uptime-monitor_linux_amd64.tar.gz`
+- `uptime-monitor_windows_amd64.zip`
+- `SHA256SUMS`
+
+Open a successful run for the commit you want and download its artifact. GitHub
+may require sign-in. These are **CI builds**, retained for seven days, rather
+than tagged GitHub Releases. The archives contain only the CLI and this README
+inside an `uptime-monitor/` directory. Go is not required to run the packaged
+CLI. These initial packages target 64-bit x86 Linux and Windows; ARM and macOS
+users can build from source.
+
+On Linux, after extracting GitHub's outer artifact ZIP:
+
+```sh
+sha256sum --check SHA256SUMS
+tar -xzf uptime-monitor_linux_amd64.tar.gz
+./uptime-monitor/uptime-monitor -version
+./uptime-monitor/uptime-monitor -timeout 2s http://127.0.0.1:8000/
+```
+
+In Windows PowerShell, compare the archive hash with its line in `SHA256SUMS`,
+then extract and run it:
+
+```powershell
+Get-FileHash .\uptime-monitor_windows_amd64.zip -Algorithm SHA256
+Get-Content .\SHA256SUMS
+Expand-Archive .\uptime-monitor_windows_amd64.zip -DestinationPath .\unpacked
+.\unpacked\uptime-monitor\uptime-monitor.exe -version
+```
+
+Checksums detect corruption against the accompanying manifest; they are not a
+signature or independent publisher-authentication mechanism. Use the artifact
+from the expected repository and commit. `-version` identifies the embedded
+revision, compiler and platform. CI verifies both archive hashes, runs the
+packaged Linux CLI, and scans **both Linux and Windows binaries** with
+`govulncheck` before uploading. The existing native Windows jobs test and run
+the Windows application; the cross-built archive is not executed on Linux.
+
+To build the same packages from the repository root with Go and Git installed:
+
+```sh
+go run ./cmd/dist -out dist
+```
+
+Use a new, unused output directory; existing paths are rejected. Avoid concurrent
+writers to the same output path. Builds use the selected Go installation,
+`-trimpath`, embedded VCS metadata, `CGO_ENABLED=0`, and explicit OS/amd64 targets
+with the baseline `GOAMD64=v1` CPU setting.
+Inherited target overrides and `GOFLAGS` are cleared for these builds. Staging
+files are cleaned up on errors; the final directory appears only after all
+builds, archives and checksums have been written. Default build/staging output
+is ignored by Git. Existing output directories are never removed by the tool.
+Archives use fixed entry order, timestamps and permissions, making packaging
+repeatable for identical binary/README bytes; this does not promise identical
+binaries across different compilers, source revisions or build settings.
+
 ## Install and run
 
 Install Go 1.27.5 or a newer patched release, clone this repository, and build
