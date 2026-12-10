@@ -44,7 +44,12 @@ from the expected repository and commit. `-version` identifies the embedded
 revision, compiler and platform. CI verifies both archive hashes, runs the
 packaged Linux CLI, and scans **both Linux and Windows binaries** with
 `govulncheck` before uploading. The existing native Windows jobs test and run
-the Windows application; the cross-built archive is not executed on Linux.
+the Windows application. A dependent Windows job downloads the exact CI
+artifact, verifies both hashes, extracts the ZIP, checks the clean embedded
+commit and Windows/amd64 platform, and executes `-version`, `-help`, and an
+invalid-input check (exit code 2). It does not rebuild the executable. A tampered
+ZIP is tested first to confirm that checksum failure prevents execution.
+The Windows archive is never executed on Linux.
 
 To build the same packages from the repository root with Go and Git installed:
 
@@ -63,6 +68,25 @@ is ignored by Git. Existing output directories are never removed by the tool.
 Archives use fixed entry order, timestamps and permissions, making packaging
 repeatable for identical binary/README bytes; this does not promise identical
 binaries across different compilers, source revisions or build settings.
+
+### Recheck a downloaded Windows package
+
+After extracting GitHub's outer artifact ZIP, use PowerShell 7 from this source
+checkout to validate an artifact against its full 40-character commit SHA:
+
+```powershell
+.\scripts\Test-WindowsPackage.ps1 -ArtifactDirectory C:\Downloads\uptime-build `
+  -ExpectedRevision '<full-commit-sha>'
+```
+
+The script rejects malformed, incomplete or duplicate checksum manifests and
+hash mismatches before extraction or execution. It requires a clean embedded
+revision matching the expected commit; locally built dirty binaries therefore
+do not pass this CI-artifact check. Temporary extracted files are cleaned up
+even when a check fails. It starts no service checks: the invalid-input case is
+rejected before the network phase. The workflow uses a commit-pinned
+[download-artifact](https://github.com/actions/download-artifact) action and
+always downloads from its own run, after packaging succeeds.
 
 ## Install and run
 
