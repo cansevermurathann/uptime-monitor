@@ -31,6 +31,12 @@ func writePrometheus(out io.Writer, results []CheckResult, completedAt time.Time
 			}
 			return strconv.FormatInt(r.TLSExpiresAt.Unix(), 10)
 		}, false},
+		{"uptime_monitor_tls_chain_expiry_timestamp_seconds", "Latest expiry horizon among verified certificate paths, including each path's trust anchor.", func(r CheckResult) string {
+			if r.TLSChainExpiresAt == nil {
+				return ""
+			}
+			return strconv.FormatInt(r.TLSChainExpiresAt.Unix(), 10)
+		}, false},
 		{"uptime_monitor_connection_reused", "Whether the last acquired connection was reused (1) or new (0); absent when not observed.", func(r CheckResult) string {
 			if r.ConnectionReused == nil {
 				return ""

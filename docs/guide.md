@@ -546,6 +546,57 @@ codes and the existing sanitized `error` messages are unchanged. Categories
 are derived from typed errors without printing underlying error text, so
 request URLs containing query tokens are not exposed by diagnostics.
 
+## Monitor the expiry of verified certificate chains
+
+A leaf/server certificate can outlive the intermediate CA that signed it.
+`-cert-expiry` intentionally monitors only the leaf. To catch an expiring path
+through an intermediate or trust anchor, enable the separate chain policy:
+
+```sh
+./uptime-monitor -json -ca-file internal-ca.pem -min-tls-version 1.2 \
+  -cert-chain-expiry 168h https://service.internal/health
+```
+
+Go must first verify the connection normally. For every path in
+[`tls.ConnectionState.VerifiedChains`](https://pkg.go.dev/crypto/tls#ConnectionState),
+the monitor takes the earliest `NotAfter` among its certificates, including the
+leaf, intermediate CAs and trust anchor. If Go returns alternative verified
+paths, the reported horizon is the **latest of those path minima**. An expiring
+alternative therefore does not trigger a warning while another currently
+verified path has a longer lifetime. No path is inferred from unverified peer
+certificates and no AIA/issuer fetching or additional verification is performed.
+
+An otherwise passing HTTPS check becomes `EXPIRING` and exits 1 when that
+horizon is at or before the check's evaluation time plus the configured window.
+Zero disables the policy; a negative duration is rejected before requests with
+exit code 2. Request/body errors, failed status checks, assertion mismatches and
+latency warnings retain their existing precedence. Both leaf and chain policies
+can be enabled; either enabled expiry condition can produce `EXPIRING`.
+
+Verified HTTPS responses add `tls_chain_expires_at` to JSON and text output,
+even when the warning policy is disabled. The existing `tls_expires_at` still
+means leaf expiry. Plain HTTP, failed TLS verification and responses without a
+verified path omit the new field rather than inventing a date. Like the leaf
+policy, plain HTTP is not rejected by the chain policy alone; combine with
+`-min-tls-version` when the entire batch must use HTTPS.
+
+Prometheus output and atomic `.prom` snapshots include the same horizon:
+
+```text
+uptime_monitor_tls_chain_expiry_timestamp_seconds{target="https://service.internal/health",check_index="1"} 1800000000
+```
+
+The timestamp is illustrative. No sample is emitted when no verified horizon
+was observed. This describes the paths verified **during this check**. It is
+not a guarantee about future trust-store changes, revocation or which alternate
+paths a different client might build. Private CA names and certificate contents
+are not included in results or metric labels.
+
+Tests generate a local root/intermediate/leaf chain whose leaf lasts 24 hours
+but whose intermediate lasts only two. They cover the difference from leaf-only
+warnings, alternative-path selection, trust-anchor limits, exact thresholds,
+GET/body failures, untrusted TLS, plain HTTP, output modes and preflight errors.
+
 ## Warn before an HTTPS certificate expires
 
 Use a renewal window to detect a certificate approaching expiration while
@@ -768,7 +819,7 @@ policy evaluator then selects the final state in this order:
 | 2 | HTTP status does not meet the configured status policy | DOWN |
 | 3 | An HTTP version expectation or evaluated response header, body or JSON assertion does not match | MISMATCH |
 | 4 | Header or total duration strictly exceeds its enabled budget | SLOW |
-| 5 | Server leaf expiry is at or before the enabled renewal window | EXPIRING |
+| 5 | Leaf expiry or best verified chain expiry is at or before its enabled renewal window | EXPIRING |
 | 6 | All enabled checks pass | UP |
 
 A duration exactly equal to its budget passes. Certificate expiry exactly on
@@ -914,6 +965,7 @@ All exported metrics are gauges:
 | `uptime_monitor_http_status_code` | Received status, or 0 if no response was accepted |
 | `uptime_monitor_response_header_duration_seconds` | Existing header/failure timing, converted to seconds |
 | `uptime_monitor_check_duration_seconds` | Existing total check timing, converted to seconds |
+| `uptime_monitor_tls_chain_expiry_timestamp_seconds` | Best verified path expiry Unix time, including its trust anchor; omitted when unavailable |
 | `uptime_monitor_tls_expiry_timestamp_seconds` | Server leaf expiry Unix time, only when verified TLS was observed |
 | `uptime_monitor_connection_reused` | 1 for the last observed reused connection, 0 for a new one; no sample when unknown |
 | `uptime_monitor_http_version_info` | Value 1 with the observed HTTP `version`; omitted when no response version was observed |

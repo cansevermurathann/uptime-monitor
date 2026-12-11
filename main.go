@@ -21,21 +21,22 @@ import (
 )
 
 type CheckResult struct {
-	ConnectionReused *bool      `json:"connection_reused,omitempty"`
-	HTTPVersion      string     `json:"http_version,omitempty"`
-	URL              string     `json:"url"`
-	State            string     `json:"state"`
-	Status           int        `json:"status"`
-	DurationMS       float64    `json:"duration_ms"`
-	TotalDurationMS  float64    `json:"total_duration_ms"`
-	Error            string     `json:"error,omitempty"`
-	ErrorKind        string     `json:"error_kind,omitempty"`
-	TLSVersion       string     `json:"tls_version,omitempty"`
-	TLSCipherSuite   string     `json:"tls_cipher_suite,omitempty"`
-	TLSExpiresAt     *time.Time `json:"tls_expires_at,omitempty"`
-	HeadersMatch     *bool      `json:"headers_match,omitempty"`
-	JSONMatches      *bool      `json:"json_matches,omitempty"`
-	BodyMatches      *bool      `json:"body_matches,omitempty"`
+	ConnectionReused  *bool      `json:"connection_reused,omitempty"`
+	HTTPVersion       string     `json:"http_version,omitempty"`
+	URL               string     `json:"url"`
+	State             string     `json:"state"`
+	Status            int        `json:"status"`
+	DurationMS        float64    `json:"duration_ms"`
+	TotalDurationMS   float64    `json:"total_duration_ms"`
+	Error             string     `json:"error,omitempty"`
+	ErrorKind         string     `json:"error_kind,omitempty"`
+	TLSVersion        string     `json:"tls_version,omitempty"`
+	TLSCipherSuite    string     `json:"tls_cipher_suite,omitempty"`
+	TLSChainExpiresAt *time.Time `json:"tls_chain_expires_at,omitempty"`
+	TLSExpiresAt      *time.Time `json:"tls_expires_at,omitempty"`
+	HeadersMatch      *bool      `json:"headers_match,omitempty"`
+	JSONMatches       *bool      `json:"json_matches,omitempty"`
+	BodyMatches       *bool      `json:"body_matches,omitempty"`
 }
 
 func run(args []string, out, diagnostics io.Writer) int {
@@ -61,6 +62,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	})
 	expectedContentType := flags.String("expect-content-type", "", "require a response media type such as application/json, ignoring valid parameters")
 	expectedBody := flags.String("expect-body", "", "require a literal substring in the first 64 KiB of a GET response")
+	certChainExpiry := flags.Duration("cert-chain-expiry", 0, "fail HTTPS checks when the best verified certificate chain expires within this duration (0 disables)")
 	certExpiry := flags.Duration("cert-expiry", 0, "fail HTTPS checks when the leaf certificate expires within this duration (0 disables)")
 	clientCert := flags.String("client-cert", "", "PEM client certificate chain for mutual TLS")
 	clientKey := flags.String("client-key", "", "PEM private key matching -client-cert")
@@ -150,6 +152,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	}
 	if *expectedBody != "" && (*method != http.MethodGet || len(*expectedBody) > 64*1024) {
 		fmt.Fprintln(diagnostics, "expect-body requires GET and a substring of at most 64 KiB")
+		return 2
+	}
+	if *certChainExpiry < 0 {
+		fmt.Fprintln(diagnostics, "cert-chain-expiry must be non-negative")
 		return 2
 	}
 	if *certExpiry < 0 {
@@ -264,6 +270,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		maxLatency:          *maxLatency,
 		maxTotalLatency:     *maxTotalLatency,
 		certExpiry:          *certExpiry,
+		certChainExpiry:     *certChainExpiry,
 	}
 	results := make([]CheckResult, len(targets))
 	jobs := make(chan int)
@@ -310,6 +317,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		}
 		if result.ConnectionReused != nil {
 			responseDetails += fmt.Sprintf(" connection_reused=%t", *result.ConnectionReused)
+		}
+		if result.TLSChainExpiresAt != nil {
+			responseDetails += fmt.Sprintf(" tls_chain_expires_at=%s", result.TLSChainExpiresAt.Format(time.RFC3339))
 		}
 		var outputErr error
 		if *jsonOutput {
@@ -468,6 +478,7 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 		}
 		// Publish negotiation details only after certificate-chain verification.
 		if response.TLS != nil && len(response.TLS.VerifiedChains) > 0 {
+			result.TLSChainExpiresAt = verifiedChainExpiry(response.TLS.VerifiedChains)
 			result.TLSVersion = tls.VersionName(response.TLS.Version)
 			result.TLSCipherSuite = tls.CipherSuiteName(response.TLS.CipherSuite)
 		}

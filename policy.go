@@ -8,6 +8,7 @@ type checkPolicy struct {
 	maxLatency          time.Duration
 	maxTotalLatency     time.Duration
 	certExpiry          time.Duration
+	certChainExpiry     time.Duration
 }
 
 // apply evaluates a completed observation using already validated settings.
@@ -37,7 +38,8 @@ func (p checkPolicy) apply(result CheckResult, now time.Time) CheckResult {
 		result.State = "SLOW"
 		return result
 	}
-	if p.certExpiry > 0 && result.TLSExpiresAt != nil && !result.TLSExpiresAt.After(now.Add(p.certExpiry)) {
+	if (p.certExpiry > 0 && result.TLSExpiresAt != nil && !result.TLSExpiresAt.After(now.Add(p.certExpiry))) ||
+		(p.certChainExpiry > 0 && result.TLSChainExpiresAt != nil && !result.TLSChainExpiresAt.After(now.Add(p.certChainExpiry))) {
 		result.State = "EXPIRING"
 	}
 	return result
