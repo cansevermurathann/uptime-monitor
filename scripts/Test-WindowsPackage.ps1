@@ -33,6 +33,9 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $unpacked 'uptime-monitor/README.md') -PathType Leaf)) {
         throw 'Packaged README is missing'
     }
+    if (-not (Test-Path -LiteralPath (Join-Path $unpacked 'uptime-monitor/docs/guide.md') -PathType Leaf)) {
+        throw 'Packaged user guide is missing'
+    }
     $versionText = & $executable -version
     if ($LASTEXITCODE -ne 0) { throw "Packaged -version failed: $LASTEXITCODE" }
     $version = ($versionText -join "`n") | ConvertFrom-Json

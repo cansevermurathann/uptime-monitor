@@ -13,13 +13,13 @@ import (
 	"testing"
 )
 
-func TestArchivesContainOnlyBinaryAndReadmeWithStableMetadata(t *testing.T) {
+func TestArchivesContainOnlyBinaryAndBundledDocsWithStableMetadata(t *testing.T) {
 	for _, windows := range []bool{false, true} {
 		name := "uptime-monitor"
 		if windows {
 			name += ".exe"
 		}
-		files := []archiveFile{{name, []byte("binary fixture"), 0755}, {"README.md", []byte("Run locally\n"), 0644}}
+		files := []archiveFile{{name, []byte("binary fixture"), 0755}, {"README.md", []byte("Run locally\n"), 0644}, {"docs/guide.md", []byte("Complete user guide\n"), 0644}}
 		var first, second bytes.Buffer
 		if err := writeArchive(&first, files, windows); err != nil {
 			t.Fatal(err)
@@ -35,7 +35,7 @@ func TestArchivesContainOnlyBinaryAndReadmeWithStableMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(reader.File) != 2 {
+			if len(reader.File) != len(files) {
 				t.Fatal("unexpected ZIP entries")
 			}
 			for i, entry := range reader.File {
@@ -143,5 +143,25 @@ func TestFailedDistributionCleansStagingWithoutPublishing(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("staging files left behind: %v", entries)
+	}
+}
+
+func TestMissingBundledGuideDoesNotPublishAnIncompletePackage(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("README.md", []byte("Overview links to docs/guide.md"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(t.TempDir(), "output")
+	output := filepath.Join(parent, "dist")
+	err := buildDistribution(output)
+	if err == nil || !strings.Contains(err.Error(), "bundled user guide") {
+		t.Fatalf("missing guide accepted: %v", err)
+	}
+	if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("incomplete package was published: %v", err)
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("staging not cleaned: %v %v", entries, err)
 	}
 }

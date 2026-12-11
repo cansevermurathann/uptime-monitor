@@ -90,6 +90,10 @@ func buildDistribution(output string) error {
 	if err != nil {
 		return fmt.Errorf("run from the repository root: %w", err)
 	}
+	guide, err := os.ReadFile(filepath.Join("docs", "guide.md"))
+	if err != nil {
+		return fmt.Errorf("read bundled user guide: %w", err)
+	}
 	goName := "go"
 	if runtime.GOOS == "windows" {
 		goName += ".exe"
@@ -121,7 +125,7 @@ func buildDistribution(output string) error {
 		if err != nil {
 			return err
 		}
-		archiveErr := writeArchive(file, []archiveFile{{binaryName, binary, 0755}, {"README.md", readme, 0644}}, targetOS == "windows")
+		archiveErr := writeArchive(file, []archiveFile{{binaryName, binary, 0755}, {"README.md", readme, 0644}, {"docs/guide.md", guide, 0644}}, targetOS == "windows")
 		if err := errors.Join(archiveErr, file.Close()); err != nil {
 			return err
 		}
