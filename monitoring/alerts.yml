@@ -55,6 +55,24 @@ groups:
           severity: warning
         annotations:
           summary: "A verified server certificate expires within seven days."
+      # Only an earlier chain limit needs a second warning: the leaf rule
+      # already covers paths whose earliest expiry is the server certificate.
+      - alert: UptimeMonitorCertificateChainExpiring
+        expr: |
+          (uptime_monitor_tls_chain_expiry_timestamp_seconds{job="uptime-node"} - time() <= 604800)
+          and on (job, instance, target, check_index)
+          (uptime_monitor_tls_chain_expiry_timestamp_seconds{job="uptime-node"}
+           < uptime_monitor_tls_expiry_timestamp_seconds{job="uptime-node"})
+          and on (job, instance)
+          (time() - uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node"} <= 300)
+          and on (job, instance)
+          (time() - uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node"} >= -60)
+          and on (job, instance) (up{job="uptime-node"} == 1)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A verified certificate chain expires within seven days, before its server certificate."
       - alert: UptimeMonitorSnapshotFromFuture
         expr: |
           (uptime_monitor_batch_completed_timestamp_seconds{job="uptime-node"} - time() > 60)

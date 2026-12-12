@@ -13,6 +13,7 @@ healthy exporter cannot mask a missing snapshot on another exporter.
 | `UptimeMonitorSnapshotStale` | The latest snapshot is older than 300 seconds and the exporter is reachable | 1 minute |
 | `UptimeMonitorSnapshotMissing` | The exporter is reachable but has no snapshot completion metric | 1 minute |
 | `UptimeMonitorCertificateExpiring` | Verified leaf expires within 7 days, with a fresh snapshot and reachable exporter | 5 minutes |
+| `UptimeMonitorCertificateChainExpiring` | Verified chain expires within 7 days **before** the leaf, with a fresh snapshot and reachable exporter | 5 minutes |
 | `UptimeMonitorSnapshotFromFuture` | Completion timestamp is over 60 seconds ahead of Prometheus and exporter is reachable | 1 minute |
 | `UptimeMonitorExporterDown` | Prometheus cannot scrape the configured exporter | 1 minute |
 
@@ -40,7 +41,7 @@ promtool check rules monitoring/alerts.yml
 promtool test rules monitoring/alerts.test.yml
 ```
 
-The rule tests run simulated time, without live servers or sleeps. Seventeen
+The rule tests run simulated time, without live servers or sleeps. Thirty-one
 scenarios check healthy data, persistent and brief failures, recovery, exact
 freshness/hold boundaries, missing files per instance, scrape outages, job
 isolation, removed metrics, certificate renewal, absent TLS observations and clock offsets. CI verifies the same tests using a pinned
@@ -113,7 +114,7 @@ and rule evaluation. Repeated checks use new TLS observations per invocation.
 Plain HTTP or failed TLS handshakes do not produce an expiry sample. The rule
 therefore cannot infer expiry from failed verification or missing metrics;
 monitor the existing failure/data-pipeline alarms as well. This observes the
-server leaf certificate only. Customize the threshold/hold time for your
+server leaf certificate in this rule. Customize the threshold/hold time for your
 renewal cadence, and keep the monitor and Prometheus clocks aligned.
 
 
@@ -136,3 +137,40 @@ future-timestamp warning as they do other snapshot-based alarms.
 The `alerts.test.yml` scenarios reproduce tolerance, sustained offset and
 recovery using simulated time. Validate them with `promtool test rules` rather
 than changing a host's actual clock to exercise the example.
+
+## Earlier intermediate or root expiry
+
+`UptimeMonitorCertificateChainExpiring` covers a different renewal failure: the
+server leaf can be valid for a month while an intermediate or trust anchor in
+the verified path expires tomorrow. The rule uses the existing chain expiry
+metric (the latest expiry limit among the paths actually verified by Go),
+including trust anchors. It does not recompute paths in Prometheus.
+
+The seven-day threshold is inclusive and must hold for five minutes. This
+warning is independent of `-cert-chain-expiry` and of the CLI's success state.
+It requires the chain expiry to be **strictly earlier** than the leaf expiry;
+when they are equal, the existing leaf warning handles the renewal without a
+duplicate chain warning. If both limits are within seven days and the chain
+is earlier, both warnings may fire because both require attention.
+
+The comparison matches `job, instance, target, check_index`, so checks whose
+redacted URLs are identical do not borrow another check's leaf observation.
+Both metrics must exist. Old monitor versions without the chain metric, HTTP
+checks and failed TLS verification cannot produce this alert. A missing metric
+is not evidence of a healthy certificate; keep failure and pipeline alerts.
+Freshness, clock tolerance and exporter reachability use the same gates as
+the leaf rule. Renewal of the limiting path clears the alert on evaluation;
+if the condition returns, its five-minute hold starts again.
+
+The tests cover earlier chain expiry, renewal, leaf deduplication, duplicate
+redacted targets, per-exporter isolation, stale or missing snapshots, exporter
+outage, clock tolerance, absent TLS observations, job isolation and the exact
+seven-day boundary. No live certificate or elapsed wall-clock wait is needed.
+
+To investigate a warning, inspect `tls_chain_expires_at` and `tls_expires_at`
+from `./uptime-monitor -json https://your-service.example/health`, review the
+server's intermediate bundle and the monitor's configured trust roots, then
+renew the limiting certificate or deploy an appropriate valid chain. Recheck
+from the same monitor host and refresh its snapshot. This alert predicts
+expiry of observed verified paths; it cannot predict revocation, future trust
+store changes or paths a different client will choose.

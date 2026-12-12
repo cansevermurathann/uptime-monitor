@@ -1101,12 +1101,12 @@ output privacy, exit codes, cancellation and writer failures.
 
 ## Alert on failed checks and broken monitoring
 
-The [monitoring example](https://github.com/cansevermurathann/uptime-monitor/blob/main/monitoring/README.md) includes six tested Prometheus
+The [monitoring example](https://github.com/cansevermurathann/uptime-monitor/blob/main/monitoring/README.md) includes seven tested Prometheus
 alerts, a local scrape configuration and a runnable Node Exporter demo. It
 separates persistent target failures from stale snapshots, missing snapshots
 and exporter outages. Freshness is matched per exporter; short failures stay
 pending instead of immediately firing. The CI workflow now validates the
-configuration and executes seventeen simulated-time rule-test scenarios with
+configuration and executes thirty-one simulated-time rule-test scenarios with
 checksum-verified Prometheus 3.16.0 `promtool`.
 
 ```sh
@@ -1825,3 +1825,15 @@ PowerShell users can run each `go test` command separately with one target name.
 For longer local exploration, increase `-fuzztime` and the overall timeout.
 This follows the official [Go fuzzing guide](https://go.dev/doc/security/fuzz/)
 and [artifact upload contract](https://github.com/actions/upload-artifact).
+
+### Alerting on an earlier chain expiry
+
+The [monitoring rules](https://github.com/cansevermurathann/uptime-monitor/blob/main/monitoring/README.md#earlier-intermediate-or-root-expiry)
+include `UptimeMonitorCertificateChainExpiring`. It warns when the observed
+verified chain limit is within seven days and strictly earlier than the leaf
+limit, sustained for five minutes with a fresh snapshot and reachable
+exporter. It works without `-cert-chain-expiry`. Matching includes
+`check_index`, preserving independent checks when query redaction produces
+identical target labels. Equal leaf/chain limits use the existing leaf alert;
+missing TLS observations cannot invent an expiry warning. See the monitoring
+guide for renewal steps, freshness gates and simulated-time tests.
