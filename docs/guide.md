@@ -169,13 +169,47 @@ Add `-json` to emit one JSON object per target, in input order:
 ./uptime-monitor -json -timeout 2s http://localhost:8000
 ```
 
-Each object contains `url`, `state`, `status`, and numeric `duration_ms`
+Each object contains `check_index`, `url`, `state`, `status`, and numeric `duration_ms`
 and `total_duration_ms`.
 Connection failures additionally contain an `error` string and status 0.
 Body-read failures retain the HTTP status already received.
 JSON output uses the same exit codes as text output. Output write failures
 return exit code 2 and write a diagnostic to stderr.
 
+
+## Correlate results without exposing query values
+
+Every CLI result now includes a one-based `check_index` in JSON and text output.
+It identifies the target's position in this invocation's combined inventory,
+and matches the existing Prometheus `check_index` label. This disambiguates
+repeated URLs and targets that become identical after query redaction:
+
+```sh
+./uptime-monitor -json -concurrency 2 \
+  'http://127.0.0.1:8000/health?tenant=alpha' \
+  'http://127.0.0.1:8000/health?tenant=beta'
+```
+
+Both display URLs are `http://127.0.0.1:8000/health`. The first JSON object has
+`"check_index":1`, the second `"check_index":2`; query values are not emitted.
+Use that ordinal to locate the original target in your local input inventory.
+The index reveals ordering, not the redacted value, and is not a persistent
+service ID across runs with different inventories.
+
+For `-file` (including `-file -`), loaded targets precede positional URL
+arguments. Blank and comment lines are ignored and do not consume indices;
+these are target ordinals, not file line numbers. Exact duplicate URLs still
+receive distinct indices. Concurrency and completion order do not change the
+assignment. Failed and canceled checks retain their input indices, including
+checks canceled before a request is sent. Configuration errors still emit no
+per-target results. `-help` and `-version` retain their separate output formats.
+
+Text output appends `check_index=1` (or the relevant ordinal) to each result.
+JSON adds the integer field without changing existing fields. Prometheus and
+`.prom` output keep their existing label contract and require no new metric.
+Tests exercise redacted concurrent targets with different status codes,
+duplicates, combined file/stdin and argument inputs, cancellation, and every
+per-target output format.
 
 ## Interpret latency with connection reuse observations
 

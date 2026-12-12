@@ -21,6 +21,7 @@ import (
 )
 
 type CheckResult struct {
+	CheckIndex        int        `json:"check_index,omitempty"`
 	ConnectionReused  *bool      `json:"connection_reused,omitempty"`
 	HTTPVersion       string     `json:"http_version,omitempty"`
 	URL               string     `json:"url"`
@@ -281,6 +282,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 			defer group.Done()
 			for index := range jobs {
 				result := check(ctx, client, targets[index], *method, *expectedBody, expectedHeaders, expectedJSON)
+				result.CheckIndex = index + 1
 				results[index] = policy.apply(result, time.Now())
 			}
 		}()
@@ -321,6 +323,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if result.TLSChainExpiresAt != nil {
 			responseDetails += fmt.Sprintf(" tls_chain_expires_at=%s", result.TLSChainExpiresAt.Format(time.RFC3339))
 		}
+		responseDetails += fmt.Sprintf(" check_index=%d", result.CheckIndex)
 		var outputErr error
 		if *jsonOutput {
 			outputErr = json.NewEncoder(out).Encode(result)
