@@ -64,7 +64,9 @@ func TestFirstByteBeforeCompleteHeadersAndInformationalResponse(t *testing.T) {
 			transport.Proxy = nil
 			defer transport.CloseIdleConnections()
 			result := check(ctx, &http.Client{Transport: transport, Timeout: 5 * time.Second}, server.URL+"?secret=private-first-byte-marker#private-fragment", http.MethodGet, "", nil, nil)
-			if result.Status != 204 || result.Error != "" || result.FirstByteMS == nil || *result.FirstByteMS <= 0 || *result.FirstByteMS >= result.DurationMS || hookCalls.Load() == 0 {
+			// Windows clock resolution can make causally ordered events equal.
+			// The server/hook handshake above proves ordering without timing gaps.
+			if result.Status != 204 || result.Error != "" || result.FirstByteMS == nil || *result.FirstByteMS < 0 || *result.FirstByteMS > result.DurationMS || hookCalls.Load() == 0 {
 				t.Fatalf("result=%+v hooks=%d", result, hookCalls.Load())
 			}
 			data, _ := json.Marshal(result)
