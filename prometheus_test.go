@@ -15,9 +15,10 @@ import (
 
 func TestPrometheusMetricValuesAndUniqueSeries(t *testing.T) {
 	newConnection, reusedConnection := false, true
+	firstByteMS := 100.0
 	var out bytes.Buffer
 	results := []CheckResult{
-		{URL: "https://example.test/health", State: "UP", ConnectionReused: &newConnection, Status: 204, HTTPVersion: "HTTP/2.0", DurationMS: 125, TotalDurationMS: 250},
+		{URL: "https://example.test/health", State: "UP", FirstByteMS: &firstByteMS, ConnectionReused: &newConnection, Status: 204, HTTPVersion: "HTTP/2.0", DurationMS: 125, TotalDurationMS: 250},
 		{URL: "https://example.test/health", State: "MISMATCH", ConnectionReused: &reusedConnection, Status: 200, HTTPVersion: "HTTP/1.1", DurationMS: 500, TotalDurationMS: 750},
 		{URL: "https://example.test/offline", State: "DOWN", Error: "private-error-marker", DurationMS: 1000, TotalDurationMS: 1000},
 	}
@@ -32,6 +33,7 @@ func TestPrometheusMetricValuesAndUniqueSeries(t *testing.T) {
 		`uptime_monitor_response_header_duration_seconds{target="https://example.test/health",check_index="1"} 0.125`,
 		`uptime_monitor_check_duration_seconds{target="https://example.test/health",check_index="1"} 0.25`,
 		`uptime_monitor_target_state{target="https://example.test/health",check_index="2",state="MISMATCH"} 1`,
+		`uptime_monitor_first_response_byte_duration_seconds{target="https://example.test/health",check_index="1"} 0.1`,
 		"uptime_monitor_batch_completed_timestamp_seconds 1800000000\n",
 	} {
 		if !strings.Contains(text, want) {
@@ -57,7 +59,7 @@ func TestPrometheusMetricValuesAndUniqueSeries(t *testing.T) {
 		}
 		seen[series] = true
 	}
-	if len(seen) != 20 || strings.Count(text, "# TYPE ") != 11 || strings.Count(text, "# HELP ") != 11 {
+	if len(seen) != 21 || strings.Count(text, "# TYPE ") != 12 || strings.Count(text, "# HELP ") != 12 {
 		t.Fatalf("unexpected metric families: %s", text)
 	}
 }

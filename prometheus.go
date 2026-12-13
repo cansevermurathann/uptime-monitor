@@ -24,6 +24,12 @@ func writePrometheus(out io.Writer, results []CheckResult, completedAt time.Time
 		}, false},
 		{"uptime_monitor_http_status_code", "Received HTTP status code, or 0 when no response was accepted.", func(r CheckResult) string { return strconv.Itoa(r.Status) }, false},
 		{"uptime_monitor_response_header_duration_seconds", "Time to response headers or request failure, excluding the worker queue.", func(r CheckResult) string { return metricFloat(r.DurationMS / 1000) }, false},
+		{"uptime_monitor_first_response_byte_duration_seconds", "Time from check start to the first observed response-header byte across all attempts; absent when not observed.", func(r CheckResult) string {
+			if r.FirstByteMS == nil {
+				return ""
+			}
+			return metricFloat(*r.FirstByteMS / 1000)
+		}, false},
 		{"uptime_monitor_check_duration_seconds", "Total check duration, including any configured body read, excluding the worker queue.", func(r CheckResult) string { return metricFloat(r.TotalDurationMS / 1000) }, false},
 		{"uptime_monitor_tls_expiry_timestamp_seconds", "Server leaf certificate expiry Unix time when a verified TLS response was received.", func(r CheckResult) string {
 			if r.TLSExpiresAt == nil {

@@ -1893,3 +1893,56 @@ retained TLS trust checks, credential redaction, validation before network
 work and isolation of the shared transport. No public service is contacted.
 
 Reference: [Go ProxyFromEnvironment](https://pkg.go.dev/net/http#ProxyFromEnvironment).
+
+## Time to the first observed response byte
+
+JSON now includes optional `first_byte_ms`; text output includes
+`first_byte=<duration>`. Prometheus output and atomic `.prom` snapshots expose
+`uptime_monitor_first_response_byte_duration_seconds` with the same `target`
+and `check_index` labels as the existing duration metrics. No flag is needed:
+
+```sh
+./uptime-monitor -json -proxy-mode direct -timeout 2s http://127.0.0.1:8000/
+./uptime-monitor -prometheus -timeout 2s https://example.com/health
+```
+
+This duration starts when a worker begins the check, before request creation.
+It ends at the earliest observed `httptrace.GotFirstResponseByte` hook, which
+reports that the first byte of response **headers** is available. It includes
+DNS, connection acquisition, TLS and waiting for that response byte, when
+those steps occur. It excludes waiting in the worker queue. It is not a
+measurement of server CPU time, nor of the first body byte.
+
+Compare it with `duration_ms` (all final response headers or request failure)
+and `total_duration_ms` (also includes any configured body assertion). A
+small first-byte value followed by a much larger header duration suggests
+time was spent after the response began; it does not by itself locate the
+problem in a server, proxy or network. Existing latency policies still use
+their original header/total durations; this observation adds no new policy.
+
+The first byte can belong to a 1xx informational response or to an earlier
+redirect/retry attempt. The measurement deliberately retains the **earliest
+byte across the whole check**, while status/protocol describe the final
+accepted response and connection reuse describes the last acquisition. A
+fast redirect or 103 Early Hints must not be interpreted as a fast final
+response. Headers/body assertions and the final duration remain necessary.
+For HTTPS through a proxy, the hook describes the target HTTP response
+exchange, not a separately timed CONNECT handshake.
+
+The observation is omitted when no hook was recorded by the time `Client.Do`
+returns: for example, a pre-request cancellation, a connection/TLS failure
+before HTTP response headers, or a custom transport with no trace hooks.
+Absence is unknown, not zero. A real observed zero duration is retained.
+When an error follows the first response byte, including a body-read failure
+or a later redirect failure, the observation can remain present on a DOWN
+result. It is a copied snapshot; later hooks cannot mutate published output.
+
+The hook preserves existing caller trace callbacks and uses per-check
+synchronization, since Go permits overlapping and late trace callbacks.
+No response headers, peer addresses or raw error strings are stored. Query
+and fragment redaction is unchanged; URL paths remain visible. Tests cover
+HTTP/1.1 partial headers and 103 responses with channel coordination, HTTP/2,
+redirect/error retention, absent observations, concurrent snapshots, all
+output modes and redacted duplicate targets.
+
+Reference: [Go HTTP client trace hooks](https://pkg.go.dev/net/http/httptrace#ClientTrace).

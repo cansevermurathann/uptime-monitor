@@ -21,6 +21,7 @@ import (
 )
 
 type CheckResult struct {
+	FirstByteMS       *float64   `json:"first_byte_ms,omitempty"`
 	CheckIndex        int        `json:"check_index,omitempty"`
 	ConnectionReused  *bool      `json:"connection_reused,omitempty"`
 	HTTPVersion       string     `json:"http_version,omitempty"`
@@ -326,6 +327,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if result.HTTPVersion != "" {
 			responseDetails += fmt.Sprintf(" http_version=%q", result.HTTPVersion)
 		}
+		if result.FirstByteMS != nil {
+			responseDetails += fmt.Sprintf(" first_byte=%s", time.Duration(*result.FirstByteMS*float64(time.Millisecond)))
+		}
 		if result.ConnectionReused != nil {
 			responseDetails += fmt.Sprintf(" connection_reused=%t", *result.ConnectionReused)
 		}
@@ -454,7 +458,8 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 		result.TotalDurationMS = float64(time.Since(started)) / float64(time.Millisecond)
 	}()
 	connection := &connectionObservation{}
-	tracedContext := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: connection.gotConn})
+	firstByte := &firstByteObservation{}
+	tracedContext := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: connection.gotConn, GotFirstResponseByte: func() { firstByte.observe(time.Since(started)) }})
 	request, err := http.NewRequestWithContext(tracedContext, method, target, nil)
 	var response *http.Response
 	if err == nil {
@@ -467,7 +472,7 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 	displayURL.ForceQuery = false
 	displayURL.Fragment = ""
 	displayURL.RawFragment = ""
-	result = CheckResult{URL: displayURL.String(), State: "UP", DurationMS: float64(elapsed) / float64(time.Millisecond), ConnectionReused: connection.snapshot()}
+	result = CheckResult{URL: displayURL.String(), State: "UP", DurationMS: float64(elapsed) / float64(time.Millisecond), ConnectionReused: connection.snapshot(), FirstByteMS: firstByte.snapshot(elapsed)}
 	if err != nil {
 		result.State = "DOWN"
 		result.Error = "request failed"
