@@ -1837,3 +1837,59 @@ exporter. It works without `-cert-chain-expiry`. Matching includes
 identical target labels. Equal leaf/chain limits use the existing leaf alert;
 missing TLS observations cannot invent an expiry warning. See the monitoring
 guide for renewal steps, freshness gates and simulated-time tests.
+
+## Choose environment or direct proxy routing
+
+An HTTP proxy can change the network path and the response a health check
+observes. Use `-proxy-mode direct` when the monitor should contact the
+configured service without an application-level forward proxy:
+
+```sh
+./uptime-monitor -proxy-mode direct -json -timeout 2s https://example.com/health
+```
+
+The default, `-proxy-mode environment`, preserves Go's standard transport
+behavior: `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` (or their lowercase
+equivalents) control proxy selection. Proxy environment variables are read
+by Go's process-wide cached proxy resolver; set them **before launching**
+the executable. Go's environment resolver bypasses localhost and loopback
+addresses. HTTP checks can use an HTTP forward proxy; HTTPS checks normally
+use CONNECT through the configured proxy. `ALL_PROXY` is not supported by
+Go's `ProxyFromEnvironment`.
+
+`direct` sets the invocation-owned transport's proxy callback to nil. It
+bypasses both HTTP and HTTPS proxy environment settings without changing
+process environment variables or the shared default transport. This applies
+to every check and permitted same-origin redirect in the invocation. It
+does not bypass network firewalls, VPN routing or transparent proxies.
+
+Both modes retain TLS certificate verification, custom CA/mTLS settings,
+redirect restrictions, request timeouts and all response assertions. A
+service inaccessible by the selected route produces a failed check (exit
+1), rather than falling back to another route. An unknown or empty mode
+is a configuration error (exit 2) before target-file reads or network work.
+`-version` retains its existing behavior of bypassing check configuration.
+
+When comparing paths, launch separate checks with otherwise identical
+configuration. An HTTP proxy's own response can satisfy ordinary status
+checks; use the existing content-type and JSON assertions to verify the
+service response. Direct routing may be unavailable in a network requiring
+a corporate proxy. Choose the appropriate mode for that environment.
+
+Do not put proxy credentials on the command line. Where needed, configure
+them through your deployment's protected environment or secret mechanism.
+Neither mode adds proxy URLs or credentials to result metadata. Existing
+query/fragment redaction and generic request-error diagnostics still apply;
+URL paths remain visible. An HTTP forward proxy necessarily sees the HTTP
+request; `-request-headers` origin restrictions do not hide it from that
+proxy. This option does not add a proxy-authentication header file.
+
+Tests run fresh child processes to isolate Go's environment cache, using
+local HTTP/TLS target servers and a local HTTP proxy. Synthetic public
+hostnames are mapped to local listeners by a test-only dialer, and all
+unexpected dial addresses are rejected. The tests cover default/explicit
+environment routing, `NO_PROXY`, direct HTTP/HTTPS, rejected CONNECT,
+retained TLS trust checks, credential redaction, validation before network
+work and isolation of the shared transport. No public service is contacted.
+
+Reference: [Go ProxyFromEnvironment](https://pkg.go.dev/net/http#ProxyFromEnvironment).

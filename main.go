@@ -71,6 +71,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	minTLSVersion := flags.String("min-tls-version", "", "require HTTPS targets and minimum TLS version 1.2 or 1.3 (empty uses Go defaults)")
 	caFile := flags.String("ca-file", "", "PEM certificates to trust in addition to system roots")
 	deadline := flags.Duration("deadline", 0, "maximum time for the entire request phase (0 disables)")
+	proxyMode := flags.String("proxy-mode", "environment", "proxy routing: environment (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) or direct")
 	method := flags.String("method", http.MethodGet, "HTTP request method (GET or HEAD)")
 	maxRedirects := flags.Int("max-redirects", 0, "follow up to this many same-origin HTTP redirects (0-10; 0 disables)")
 	expectedHTTPVersion := flags.String("expect-http-version", "", "require observed HTTP version 1.0, 1.1, or 2.0 (empty accepts any)")
@@ -99,6 +100,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 			return 2
 		}
 		return 0
+	}
+	if *proxyMode != "environment" && *proxyMode != "direct" {
+		fmt.Fprintln(diagnostics, "proxy-mode must be environment or direct")
+		return 2
 	}
 	if !validHTTPVersionExpectation(*expectedHTTPVersion) {
 		fmt.Fprintln(diagnostics, "expect-http-version must be 1.0, 1.1, or 2.0")
@@ -239,6 +244,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	if err != nil {
 		fmt.Fprintln(diagnostics, "configure TLS:", err)
 		return 2
+	}
+	// Change only the invocation-owned clone, before any concurrent requests.
+	if *proxyMode == "direct" {
+		transport.Proxy = nil
 	}
 	setMinimumTLSVersion(transport, minimumTLS)
 	// Set the limit on this invocation's transport before starting any workers.
