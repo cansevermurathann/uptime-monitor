@@ -21,6 +21,7 @@ import (
 )
 
 type CheckResult struct {
+	FailureReasons    []string   `json:"failure_reasons,omitempty"`
 	FirstByteMS       *float64   `json:"first_byte_ms,omitempty"`
 	CheckIndex        int        `json:"check_index,omitempty"`
 	ConnectionReused  *bool      `json:"connection_reused,omitempty"`
@@ -335,6 +336,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		}
 		if result.TLSChainExpiresAt != nil {
 			responseDetails += fmt.Sprintf(" tls_chain_expires_at=%s", result.TLSChainExpiresAt.Format(time.RFC3339))
+		}
+		if len(result.FailureReasons) > 0 {
+			responseDetails += " failure_reasons=" + strings.Join(result.FailureReasons, ",")
 		}
 		responseDetails += fmt.Sprintf(" check_index=%d", result.CheckIndex)
 		var outputErr error

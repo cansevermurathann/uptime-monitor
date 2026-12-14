@@ -53,6 +53,8 @@ func TestCheckPolicyBoundariesAndPrecedence(t *testing.T) {
 			want := tc.result
 			want.State = tc.state
 			got := tc.policy.apply(tc.result, now)
+			// Diagnostic reasons are checked independently in failure_reasons_test.go.
+			got.FailureReasons = nil
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("got %+v, want %+v", got, want)
 			}

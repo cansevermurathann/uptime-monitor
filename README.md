@@ -62,7 +62,7 @@ A 200 HTML login page becomes `MISMATCH` instead of a false success.
 | Status, header, content-type, body and JSON assertions | Validate service behavior beyond a 200 response |
 | Verified TLS, custom CA and mTLS, protocol and leaf/chain expiry policies | Check internal services without disabling trust checks |
 | Indexed JSON/text and Prometheus output, atomic `.prom` snapshots | Correlate redacted targets and integrate with monitoring |
-| Error classification, first-response-byte timing, protocol and connection reuse | Interpret failures and latency without raw error leakage |
+| Fixed failure reasons, error classification, first-response-byte timing and connection reuse | Interpret failures and latency without raw error leakage |
 | Portable packages, checksums and native Windows artifact checks | Test the exact downloadable executable |
 
 ## Design and tradeoffs

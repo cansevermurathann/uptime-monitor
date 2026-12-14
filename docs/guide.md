@@ -1946,3 +1946,72 @@ redirect/error retention, absent observations, concurrent snapshots, all
 output modes and redacted duplicate targets.
 
 Reference: [Go HTTP client trace hooks](https://pkg.go.dev/net/http/httptrace#ClientTrace).
+
+## Explain all failed observed policies
+
+A result can fail more than one check: for example, an HTTP 503 response may
+also contain the wrong media type, an unhealthy JSON value and exceed the
+latency budget. JSON now includes an optional `failure_reasons` array, and
+text output includes `failure_reasons=status,response_headers,json` (the
+actual list depends on enabled policies and observed results). No flag is
+needed. Passing results omit the field.
+
+```sh
+./uptime-monitor -json -timeout 2s -expect-content-type application/json \
+  -expect-json '{"pointer":"/status","value":"healthy"}' \
+  -max-total-latency 500ms https://example.com/health
+```
+
+The fixed reason vocabulary, in stable output order:
+
+| Reason | Meaning |
+| --- | --- |
+| `request` | A request or assertion-body read failed; see the existing `error_kind` for its sanitized category |
+| `status` | The observed status failed the default 2xx rule or the configured exact status |
+| `http_version` | The observed protocol failed `-expect-http-version` |
+| `response_headers` | At least one exact header or content-type assertion failed |
+| `body` | The configured body substring was absent from the inspected prefix |
+| `json` | At least one configured JSON assertion failed, including invalid/oversized JSON |
+| `response_header_latency` | Header duration exceeded `-max-latency` |
+| `total_latency` | Total duration exceeded `-max-total-latency` |
+| `certificate_expiry` | The observed leaf expires at or within the configured warning window |
+| `certificate_chain_expiry` | The observed verified chain limit is at or within the configured warning window |
+
+When no request/body-read error occurred, the array reports all failed
+policies with available observations, including lower-priority problems
+previously hidden by the selected state. It does not include expected values,
+response content, secret headers, JSON pointers or raw errors. Individual
+header/JSON assertion names are deliberately not reported. Disabled policies
+and missing optional observations do not invent reasons. Header and total
+latency limits remain strictly greater-than comparisons; expiry windows
+remain inclusive.
+
+The primary state and exit code retain their original precedence:
+request/status failure gives DOWN; then assertion mismatch, SLOW and
+EXPIRING. If a request or body read failed, only `request` is reported,
+because remaining observations can be incomplete. In that case use
+`error_kind` to distinguish cancellation, deadline, TLS, DNS and network
+failures. A reason list is a diagnosis of the current check, not incident
+history, and multiple reasons do not produce multiple failed-check counts.
+
+Prometheus output and `.prom` snapshots add one gauge sample with value 1
+per failed reason, using the existing redacted target and one-based index:
+
+```text
+uptime_monitor_check_failure{target="https://example.com/health",check_index="1",reason="status"} 1
+uptime_monitor_check_failure{target="https://example.com/health",check_index="1",reason="json"} 1
+```
+
+No failure samples are emitted for UP results. Missing samples are not a
+substitute for the existing success/freshness metrics. The reason label uses
+only the fixed allowlist above, avoiding arbitrary response/error labels and
+keeping cardinality bounded. Duplicate internal reasons cannot emit duplicate
+series. Existing monitoring rules continue to use primary success/state
+metrics; no alert threshold changes with this addition.
+
+Tests exercise simultaneous failures, every precedence category, exact
+boundaries, re-evaluation without slice aliasing, request/body cancellation
+behavior, output privacy, local HTTP responses, all output modes, duplicate
+reason filtering and metric writer failures.
+
+Reference: [Prometheus label naming and cardinality](https://prometheus.io/docs/practices/naming/#labels).

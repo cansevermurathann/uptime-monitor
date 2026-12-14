@@ -11,36 +11,44 @@ type checkPolicy struct {
 	certChainExpiry     time.Duration
 }
 
-// apply evaluates a completed observation using already validated settings.
-// An explicit time keeps certificate boundaries deterministic in tests.
+// Fixed reason order also defines the stable diagnostic and metric vocabulary.
+// Values never contain expected inputs, server values, or raw errors.
+var failureReasonOrder = [...]string{
+	"request", "status", "http_version", "response_headers", "body", "json",
+	"response_header_latency", "total_latency", "certificate_expiry", "certificate_chain_expiry",
+}
+
+// apply keeps the original state precedence, while collecting every failed
+// policy with an available observation. Transport/body-read errors do not
+// evaluate incomplete observations. Reapplying never aliases an old slice.
 func (p checkPolicy) apply(result CheckResult, now time.Time) CheckResult {
+	result.FailureReasons = nil
 	if result.Error != "" {
+		result.FailureReasons = []string{"request"}
 		return result
+	}
+	result.State = "UP"
+	add := func(failed bool, reason, state string) {
+		if !failed {
+			return
+		}
+		result.FailureReasons = append(result.FailureReasons, reason)
+		if result.State == "UP" {
+			result.State = state
+		}
 	}
 	accepted := result.Status >= 200 && result.Status < 300
 	if p.expectedStatus != 0 {
 		accepted = result.Status == p.expectedStatus
 	}
-	if !accepted {
-		result.State = "DOWN"
-		return result
-	}
-	result.State = "UP"
-	if (p.expectedHTTPVersion != "" && result.HTTPVersion != "HTTP/"+p.expectedHTTPVersion) ||
-		(result.HeadersMatch != nil && !*result.HeadersMatch) ||
-		(result.BodyMatches != nil && !*result.BodyMatches) ||
-		(result.JSONMatches != nil && !*result.JSONMatches) {
-		result.State = "MISMATCH"
-		return result
-	}
-	if (p.maxLatency > 0 && result.DurationMS > float64(p.maxLatency)/float64(time.Millisecond)) ||
-		(p.maxTotalLatency > 0 && result.TotalDurationMS > float64(p.maxTotalLatency)/float64(time.Millisecond)) {
-		result.State = "SLOW"
-		return result
-	}
-	if (p.certExpiry > 0 && result.TLSExpiresAt != nil && !result.TLSExpiresAt.After(now.Add(p.certExpiry))) ||
-		(p.certChainExpiry > 0 && result.TLSChainExpiresAt != nil && !result.TLSChainExpiresAt.After(now.Add(p.certChainExpiry))) {
-		result.State = "EXPIRING"
-	}
+	add(!accepted, "status", "DOWN")
+	add(p.expectedHTTPVersion != "" && result.HTTPVersion != "HTTP/"+p.expectedHTTPVersion, "http_version", "MISMATCH")
+	add(result.HeadersMatch != nil && !*result.HeadersMatch, "response_headers", "MISMATCH")
+	add(result.BodyMatches != nil && !*result.BodyMatches, "body", "MISMATCH")
+	add(result.JSONMatches != nil && !*result.JSONMatches, "json", "MISMATCH")
+	add(p.maxLatency > 0 && result.DurationMS > float64(p.maxLatency)/float64(time.Millisecond), "response_header_latency", "SLOW")
+	add(p.maxTotalLatency > 0 && result.TotalDurationMS > float64(p.maxTotalLatency)/float64(time.Millisecond), "total_latency", "SLOW")
+	add(p.certExpiry > 0 && result.TLSExpiresAt != nil && !result.TLSExpiresAt.After(now.Add(p.certExpiry)), "certificate_expiry", "EXPIRING")
+	add(p.certChainExpiry > 0 && result.TLSChainExpiresAt != nil && !result.TLSChainExpiresAt.After(now.Add(p.certChainExpiry)), "certificate_chain_expiry", "EXPIRING")
 	return result
 }

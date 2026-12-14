@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -72,6 +73,9 @@ func writePrometheus(out io.Writer, results []CheckResult, completedAt time.Time
 			}
 		}
 	}
+	if err := writeFailureReasons(out, results); err != nil {
+		return err
+	}
 	if err := writeHTTPVersionInfo(out, results); err != nil {
 		return err
 	}
@@ -100,6 +104,29 @@ func writeTLSConnectionInfo(out io.Writer, results []CheckResult) error {
 		if _, err := fmt.Fprintf(out, "uptime_monitor_tls_connection_info{target=\"%s\",check_index=\"%d\",version=\"%s\",cipher_suite=\"%s\"} 1\n",
 			escapeMetricLabel(result.URL), i+1, escapeMetricLabel(result.TLSVersion), escapeMetricLabel(result.TLSCipherSuite)); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// Iterate the allowlist, so malformed internal fixtures cannot add arbitrary
+// labels or duplicate series. UP results never expose failure samples.
+func writeFailureReasons(out io.Writer, results []CheckResult) error {
+	const name = "uptime_monitor_check_failure"
+	if _, err := fmt.Fprintf(out, "# HELP %s Failed observed policies; one sample per fixed reason, absent for passing checks.\n# TYPE %s gauge\n", name, name); err != nil {
+		return err
+	}
+	for i, result := range results {
+		if result.State == "UP" {
+			continue
+		}
+		for _, reason := range failureReasonOrder {
+			if !slices.Contains(result.FailureReasons, reason) {
+				continue
+			}
+			if _, err := fmt.Fprintf(out, "%s{target=\"%s\",check_index=\"%d\",reason=\"%s\"} 1\n", name, escapeMetricLabel(result.URL), i+1, reason); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
