@@ -2015,3 +2015,14 @@ behavior, output privacy, local HTTP responses, all output modes, duplicate
 reason filtering and metric writer failures.
 
 Reference: [Prometheus label naming and cardinality](https://prometheus.io/docs/practices/naming/#labels).
+
+### Check actual metric output with Prometheus
+
+The [monitoring validation guide](https://github.com/cansevermurathann/uptime-monitor/blob/main/monitoring/README.md#validate-metrics-emitted-by-the-executable)
+describes a mandatory CI contract test using checksum-verified promtool. It
+builds the CLI, exercises eight local HTTP/TLS scenarios and validates real
+stdout and snapshot metrics with `promtool check metrics`. A corrupt-metric
+negative control verifies that the parser rejects invalid input. Local Go
+tests can skip this external check when promtool is absent; CI requires it
+and disables test-result caching for the check. This adds no runtime
+dependency to downloaded CLI packages.

@@ -174,3 +174,40 @@ renew the limiting certificate or deploy an appropriate valid chain. Recheck
 from the same monitor host and refresh its snapshot. This alert predicts
 expiry of observed verified paths; it cannot predict revocation, future trust
 store changes or paths a different client will choose.
+
+## Validate metrics emitted by the executable
+
+The CI monitoring job also runs `TestPrometheusExpositionWithPromtool`. It
+builds the real CLI, checks local HTTP/HTTPS services, and feeds the produced
+stdout or `.prom` snapshot to `promtool check metrics` with default linting
+enabled. This checks the wire format with Prometheus's parser/linter in
+addition to the existing Go renderer tests and simulated-time alert tests.
+
+Eight CLI scenarios cover successful duplicate/redacted targets, HTTP
+failure, JSON mismatch, latency policy, same-origin redirect, HTTP/2 with
+verified TLS and both expiry reasons, untrusted TLS without fabricated
+observations, and a completed snapshot containing a failed check. Each case
+also checks the CLI exit code and relevant metric samples; stderr summaries
+must stay out of the exposition. A malformed-metric negative control must
+be rejected before valid outputs are accepted. All servers and generated
+certificates are local and temporary. No public service is contacted.
+
+Install the same checksum-verified Prometheus 3.16.0 `promtool` used by CI and
+put it on PATH. Then run from the repository root (POSIX shell):
+
+```sh
+UPTIME_REQUIRE_PROMTOOL=1 go test -count=1 -timeout 60s \
+  -run '^TestPrometheusExpositionWithPromtool$' -v .
+```
+
+In PowerShell, set `$env:UPTIME_REQUIRE_PROMTOOL = '1'` before the `go test`
+command. The Go SDK is needed to build the temporary executable; the CLI
+itself still has no external runtime dependencies.
+
+Without promtool, the ordinary local Go suite skips this optional external
+contract test. CI explicitly sets `UPTIME_REQUIRE_PROMTOOL=1`, so missing or
+unusable tooling fails the job. `-count=1` prevents cached test results from
+replacing a fresh external-tool run. This validates syntax and lint rules,
+not a running Prometheus ingestion pipeline or an Alertmanager notification.
+
+Reference: [promtool check metrics](https://prometheus.io/docs/prometheus/latest/command-line/promtool/#promtool-check-metrics).

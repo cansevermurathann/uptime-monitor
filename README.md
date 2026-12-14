@@ -98,7 +98,8 @@ go vet ./...
 Tests use local HTTP/TLS servers, generated certificates, temporary files and
 injected transports. The Windows race suite requires a C compiler. CI tests Go
 1.26.12 and 1.27.5 on Linux and Windows, fuzzes parsers, validates Prometheus
-rules, scans source/binaries with govulncheck, and runs the downloaded Windows
+rules and actual CLI metrics with promtool, scans source/binaries with govulncheck,
+and runs the downloaded Windows
 package after checksum and provenance verification. A green run describes that
 commit's checks; a clean scan is not proof that no vulnerabilities exist.
 
