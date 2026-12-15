@@ -15,15 +15,29 @@ type metricSnapshot struct {
 	path string
 }
 
-func newMetricSnapshot(path string) (*metricSnapshot, error) {
+func validateMetricSnapshotPath(path string) error {
 	if filepath.Ext(path) != ".prom" {
-		return nil, errors.New("snapshot requires .prom extension")
+		return errors.New("snapshot requires .prom extension")
 	}
 	info, err := os.Lstat(path)
 	if err == nil && !info.Mode().IsRegular() {
-		return nil, errors.New("snapshot destination must be a regular file")
+		return errors.New("snapshot destination must be a regular file")
 	}
 	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	parent, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	if !parent.IsDir() {
+		return errors.New("snapshot parent must be a directory")
+	}
+	return nil
+}
+
+func newMetricSnapshot(path string) (*metricSnapshot, error) {
+	if err := validateMetricSnapshotPath(path); err != nil {
 		return nil, err
 	}
 	file, err := os.CreateTemp(filepath.Dir(path), ".uptime-monitor-*")

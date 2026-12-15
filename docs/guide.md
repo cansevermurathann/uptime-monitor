@@ -2066,3 +2066,66 @@ one-origin credential handling. Fuzzing supplements those tests; it is not
 a proof that no parser defect remains.
 
 Reference: [Go native fuzzing](https://go.dev/doc/security/fuzz/).
+
+## Validate configuration before contacting services
+
+Use `-validate-config` with the flags and target inventory intended for a
+normal check. It runs the existing configuration validation, reads target
+files/stdin and request-header configuration, and loads local CA/client
+certificate files. It does not resolve target names, connect to a proxy or
+service, send HTTP requests, perform a TLS handshake or write a snapshot.
+
+```sh
+./uptime-monitor -validate-config -file targets.txt -timeout 2s
+# {"valid":true,"target_count":3}
+```
+
+The count above is an example: it reflects your actual combined inventory.
+File/stdin targets precede argument targets as usual. Blank/comment lines
+are excluded and duplicate targets each count once per occurrence. The
+maximum-target budget and all existing option restrictions remain enforced.
+
+For a local example with no reachable server required:
+
+```sh
+./uptime-monitor -validate-config -proxy-mode direct http://127.0.0.1:1/health
+# {"valid":true,"target_count":1}
+```
+
+This succeeds even though that service may be offline: configuration validity
+is distinct from availability. Run the same command without `-validate-config`
+to perform actual checks. The report contains only `valid` and `target_count`,
+not URLs, origins, assertions, headers, key material or file contents. Existing
+configuration-error diagnostics are unchanged.
+
+The mode always writes one JSON validation report to stdout. Normal
+`-json`, `-prometheus` and `-summary` rendering is suppressed; conflicting
+output flags are still rejected. You can validate an existing snapshot
+invocation simply by adding `-validate-config`. When `-prometheus-file` is
+present, it checks the `.prom` extension, whether an existing destination is
+a regular file, and whether the parent exists and is a directory. No staging
+file is created and an existing snapshot is not touched. These read-only path
+checks are shared with normal snapshot preparation.
+
+A successful path check cannot establish write/rename permissions or prevent
+the filesystem from changing before the later check invocation. Similarly,
+loading local TLS material does not verify a remote certificate, prove that
+a service accepts a client certificate, or validate proxy connectivity.
+Latency, certificate-expiry and response assertions are parsed but require
+real responses to evaluate. Readable target/configuration files remain needed
+on the machine where validation runs.
+
+Exit 0 means configuration validation passed. Invalid configuration, a path
+check failure or an output-write error returns 2; this mode does not return
+1 for an unavailable service. `-version` retains precedence and prints build
+provenance without loading check configuration. No check metrics or network
+summary are produced.
+
+Tests instrument the transport dialer to detect attempted network use,
+exercise file/stdin inventories, existing/new snapshot paths, TLS/header
+validation, invalid options, credential-origin constraints and report-write
+errors. A normal-mode control still contacts a local TLS server, proving the
+validation branch does not disable later health checks.
+
+The separate validate-then-run workflow follows the same operational pattern
+as [Prometheus configuration checks](https://prometheus.io/docs/prometheus/latest/command-line/promtool/#promtool-check-config).

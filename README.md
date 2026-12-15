@@ -58,6 +58,7 @@ A 200 HTML login page becomes `MISMATCH` instead of a false success.
 | Capability | Why it matters |
 | --- | --- |
 | Explicit environment/direct proxy routing | Choose the network path used to check internal services |
+| `-validate-config` without service requests or snapshot writes | Catch configuration errors before running a deployment check |
 | Bounded concurrency, per-request timeout, batch deadline | Check multiple services without unbounded work |
 | Status, header, content-type, body and JSON assertions | Validate service behavior beyond a 200 response |
 | Verified TLS, custom CA and mTLS, protocol and leaf/chain expiry policies | Check internal services without disabling trust checks |

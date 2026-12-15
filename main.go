@@ -84,6 +84,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	summary := flags.Bool("summary", false, "write batch result counts to stderr after per-target output")
 	prometheusFile := flags.String("prometheus-file", "", "publish completed Prometheus snapshots to a .prom file (no stdout)")
 	prometheusOutput := flags.Bool("prometheus", false, "write Prometheus text exposition for textfile collectors")
+	validateConfig := flags.Bool("validate-config", false, "validate configuration without network checks or snapshot writes; print a JSON count report")
 	showVersion := flags.Bool("version", false, "print JSON build provenance and exit without checking targets")
 	jsonOutput := flags.Bool("json", false, "write one JSON object per target")
 	maxHeaderBytes := flags.Int64("max-header-bytes", 64*1024, "maximum response-header bytes per target (1-16777216; default 65536)")
@@ -254,6 +255,20 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	setMinimumTLSVersion(transport, minimumTLS)
 	// Set the limit on this invocation's transport before starting any workers.
 	transport.MaxResponseHeaderBytes = *maxHeaderBytes
+	if *validateConfig {
+		defer transport.CloseIdleConnections()
+		if *prometheusFile != "" {
+			if err := validateMetricSnapshotPath(*prometheusFile); err != nil {
+				fmt.Fprintln(diagnostics, "prepare prometheus-file failed")
+				return 2
+			}
+		}
+		if err := writeConfigurationValidation(out, len(targets)); err != nil {
+			fmt.Fprintln(diagnostics, "write validation:", err)
+			return 2
+		}
+		return 0
+	}
 	var requestTransport http.RoundTripper = transport
 	if requestHeaders != nil {
 		requestTransport = &requestHeaderTransport{base: transport, headers: requestHeaders, origin: headerOrigin}
