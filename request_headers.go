@@ -18,7 +18,16 @@ func loadRequestHeaders(path string) (http.Header, error) {
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxRequestHeadersBytes+1))
-	if err != nil || len(data) > maxRequestHeadersBytes {
+	if err != nil {
+		return nil, errors.New("request-headers file must be readable and at most 64 KiB")
+	}
+	return parseRequestHeaders(data)
+}
+
+// Keep validation independent of filesystem access so fuzzing can exercise
+// untrusted header configuration without creating files or making requests.
+func parseRequestHeaders(data []byte) (http.Header, error) {
+	if len(data) > maxRequestHeadersBytes {
 		return nil, errors.New("request-headers file must be readable and at most 64 KiB")
 	}
 	value, err := decodeStrictJSON(data)

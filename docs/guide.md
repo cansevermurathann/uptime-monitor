@@ -1781,7 +1781,7 @@ URL parsing can accept them; this is deliberately stricter than URL syntax.
 The `Bounded parser fuzzing` job runs coverage-guided input mutation on every
 push/PR handled by the existing Go checks workflow. Regular `go test` executes
 the seed corpus; this separate Linux/Go 1.27 job goes further by generating
-new inputs for these five targets:
+new inputs for these six targets:
 
 | Fuzz target | Property checked |
 | --- | --- |
@@ -1790,6 +1790,7 @@ new inputs for these five targets:
 | `FuzzStrictJSONStringRoundTrip` | Valid UTF-8 strings round-trip unchanged |
 | `FuzzTargetAuthority` | Arbitrary parsed URLs do not panic, mutate, or admit unusable ports |
 | `FuzzTargetPortRange` | DNS and IPv6 authorities accept exactly ports 1–65535 |
+| `FuzzRequestHeaders` | Bounded configuration, fixed diagnostics, canonical JSON and HTTP wire round trips |
 
 Each target gets a 10-second mutation budget and two workers. The job stops
 at the first failure. Each invocation has a two-minute overall timeout and a
@@ -2026,3 +2027,42 @@ negative control verifies that the parser rejects invalid input. Local Go
 tests can skip this external check when promtool is absent; CI requires it
 and disables test-result caching for the check. This adds no runtime
 dependency to downloaded CLI packages.
+
+## Fuzz request-header configuration without filesystem access
+
+`-request-headers` can carry authentication values, so parser diagnostics must
+not echo inputs. Validation now lives in `parseRequestHeaders`, a pure
+byte-to-header parser used by the existing file loader. File reads remain
+bounded to 64 KiB plus one overflow-detection byte, and the parser enforces
+the same 64 KiB budget itself. Exact-boundary tests verify that file and
+in-memory parsing agree. CLI options, accepted configuration and generic
+error messages remain unchanged.
+
+`FuzzRequestHeaders` mutates synthetic JSON configurations, including Unicode
+escapes, duplicate/case-colliding fields, reserved headers, control characters,
+wrong JSON types and trailing data. Accepted headers must remain within the
+budget, contain one value per canonical field and exclude reserved fields.
+They are serialized by Go's standard HTTP request writer and parsed back by
+its request parser, independently checking the wire representation. HTTP's
+normal space/tab trimming is accounted for. Canonical JSON must also preserve
+accepted headers when its encoding fits the byte budget.
+
+Rejected input must return no partial header map and only one of the fixed
+existing diagnostic messages. Test failures do not print configuration values.
+The fuzz target creates no files and makes no network requests; use synthetic
+values only, because Go can save mutated inputs in its local fuzz cache or a
+failing corpus. Never seed fuzz tests with real credentials.
+
+```sh
+go test -run '^$' -fuzz '^FuzzRequestHeaders$' -fuzztime 10s \
+  -fuzzminimizetime 10s -parallel 2 -timeout 2m .
+```
+
+The existing CI fuzz job now includes this sixth target, with the same
+10-second per-target budget and failing-corpus retention. Ordinary Go/race
+tests execute its seeds on both supported compilers and operating systems.
+The existing local-server tests still check validation before requests and
+one-origin credential handling. Fuzzing supplements those tests; it is not
+a proof that no parser defect remains.
+
+Reference: [Go native fuzzing](https://go.dev/doc/security/fuzz/).
