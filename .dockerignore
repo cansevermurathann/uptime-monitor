@@ -1,0 +1,6 @@
+# Allow only the root module and production Go source into the build context.
+**
+!Dockerfile
+!go.mod
+!*.go
+*_test.go

@@ -231,3 +231,29 @@ jobs:
           EXPECTED_REVISION: ${{ github.sha }}
         run: |
           & .\scripts\Test-WindowsPackage.ps1 -ArtifactDirectory (Join-Path $env:RUNNER_TEMP 'downloaded-uptime') -ExpectedRevision $env:EXPECTED_REVISION
+
+  container:
+    name: Build and exercise non-root container
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          check-latest: true
+          cache: false
+      - name: Build image and check its actual executable
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          python3 scripts/test_container.py --revision "$EXPECTED_REVISION" \
+            --binary-out "$RUNNER_TEMP/container-uptime-monitor"
+      - name: Scan the executable extracted from the image
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/container-security-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$RUNNER_TEMP/container-security-tools/govulncheck" -mode=binary "$RUNNER_TEMP/container-uptime-monitor"

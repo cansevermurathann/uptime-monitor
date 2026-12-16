@@ -64,6 +64,7 @@ A 200 HTML login page becomes `MISMATCH` instead of a false success.
 | Verified TLS, custom CA and mTLS, protocol and leaf/chain expiry policies | Check internal services without disabling trust checks |
 | Indexed JSON/text and Prometheus output, atomic `.prom` snapshots | Correlate redacted targets and integrate with monitoring |
 | Fixed failure reasons, error classification, first-response-byte timing and connection reuse | Interpret failures and latency without raw error leakage |
+| Non-root Docker image with a read-only runtime test | Run the CLI without installing Go on the host |
 | Portable packages, checksums and native Windows artifact checks | Test the exact downloadable executable |
 
 ## Design and tradeoffs
@@ -104,6 +105,10 @@ rules and actual CLI metrics with promtool, scans source/binaries with govulnche
 and runs the downloaded Windows
 package after checksum and provenance verification. A green run describes that
 commit's checks; a clean scan is not proof that no vulnerabilities exist.
+
+Build a Linux container with `docker build -t uptime-monitor .`. See
+[container usage and validation](docs/container.md) for network, mount and
+provenance details.
 
 ## Explore further
 
