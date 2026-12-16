@@ -107,7 +107,7 @@ package after checksum and provenance verification. A green run describes that
 commit's checks; a clean scan is not proof that no vulnerabilities exist.
 
 Build a Linux container with `docker build -t uptime-monitor .`. See
-[container usage and validation](docs/container.md) for network, mount and
+[container usage and validation](https://github.com/cansevermurathann/uptime-monitor/blob/main/docs/container.md) for network, mount and
 provenance details.
 
 ## Explore further
