@@ -12,6 +12,8 @@ import tarfile
 import tempfile
 import threading
 
+from container_artifact import verify_archive
+
 
 def run(args, expected=0, include_stderr=False, **kwargs):
     result = subprocess.run(args, capture_output=True, timeout=300, **kwargs)
@@ -49,17 +51,29 @@ def server(context=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", default="uptime-monitor:container-test")
+    parser.add_argument("--image", help="image tag; archive mode uses the full source revision")
     parser.add_argument("--revision", required=True)
     parser.add_argument("--binary-out", type=pathlib.Path)
+    parser.add_argument("--artifact-directory", type=pathlib.Path, help="verify and load an archive instead of building")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.revision):
         parser.error("revision must be a complete Git commit SHA")
+    archive_tag = f"uptime-monitor:{args.revision}"
+    if args.image is None:
+        args.image = archive_tag if args.artifact_directory else "uptime-monitor:container-test"
+    if args.artifact_directory and args.image != archive_tag:
+        parser.error("artifact image tag must match the full source revision")
     root = pathlib.Path(__file__).resolve().parents[1]
-    run([
-        "docker", "build", "--pull", "--tag", args.image,
-        "--label", f"org.opencontainers.image.revision={args.revision}", str(root),
-    ])
+    if args.artifact_directory:
+        # Verification must complete before Docker sees archive bytes. This
+        # branch intentionally has no source-build fallback.
+        archive = verify_archive(args.artifact_directory)
+        run(["docker", "load", "--input", str(archive)])
+    else:
+        run([
+            "docker", "build", "--pull", "--tag", args.image,
+            "--label", f"org.opencontainers.image.revision={args.revision}", str(root),
+        ])
     config = json.loads(run(["docker", "image", "inspect", args.image]))[0]["Config"]
     assert config["User"] == "65532:65532", "image must default to non-root"
     assert config["Entrypoint"] == ["/uptime-monitor"]
@@ -130,7 +144,8 @@ def main():
                 "-proxy-mode", "direct", "-json", "-ca-file", "/test-ca.pem", endpoint + "/ok",
             ], network="host", mounts=[(cert, "/test-ca.pem")]))
             assert trusted["state"] == "UP" and trusted["tls_version"]
-    print("Container build, non-root/read-only runtime, filesystem, HTTP/TLS, validation and exit-code checks passed.")
+    source = "Downloaded container" if args.artifact_directory else "Container build"
+    print(f"{source}, non-root/read-only runtime, filesystem, HTTP/TLS, validation and exit-code checks passed.")
 
 
 if __name__ == "__main__":

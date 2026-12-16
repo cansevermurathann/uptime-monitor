@@ -73,10 +73,10 @@ the checked-out commit. That label identifies the image's CI source input;
 it is separate from binary-embedded VCS metadata. Ordinary local builds have
 no revision label unless you supply one with `docker build --label`.
 
-This workflow builds and tests the image in GitHub Actions. It does not push
-a container image to a registry. Build from the repository using the commands
-above; downloadable native packages remain available through the existing
-workflow artifacts.
+This workflow builds and tests the image in GitHub Actions. You can download
+the tested image as an archive from a successful workflow run without
+rebuilding it or installing Go. See the download instructions below. Native
+packages remain separate workflow artifacts.
 
 ## Validate the actual image
 
@@ -112,3 +112,64 @@ executable to a new file; CI uses that path for its binary scan.
 
 Sources: [Docker multi-stage builds](https://docs.docker.com/build/building/multi-stage/)
 and [scratch base images](https://docs.docker.com/build/building/base-images/#create-a-minimal-base-image-using-scratch).
+
+## Download a tested image without rebuilding
+
+Open a successful [Go checks workflow run](https://github.com/cansevermurathann/uptime-monitor/actions/workflows/tests.yml)
+and choose the artifact named `uptime-monitor-container-<full-source-commit>`.
+It is separate from the native Linux/Windows package artifact. Artifacts are
+retained for seven days and GitHub may require sign-in. Extract its ZIP into
+a folder containing exactly these two files:
+
+- `uptime-monitor_linux_amd64_docker.tar.gz`
+- `SHA256SUMS`
+
+From that folder on a host with Linux-container Docker support (POSIX shell):
+
+```sh
+sha256sum --check SHA256SUMS
+docker load --input uptime-monitor_linux_amd64_docker.tar.gz
+```
+
+The loaded tag is `uptime-monitor:<full-source-commit>`, matching the workflow
+source SHA and the image's OCI revision label. Use that exact tag from the
+load output with the existing `docker run` examples. This avoids replacing a
+local `latest` tag. The archive contains the image already exercised by CI,
+not source requiring a build. It contains only the Linux amd64 image.
+
+For PowerShell, compare `Get-FileHash -Algorithm SHA256` for the archive with
+the digest in `SHA256SUMS` before running the same `docker load` command. The
+repository's strict verifier is also available if Python 3 is installed:
+
+```sh
+python3 scripts/container_artifact.py /path/to/extracted-artifact
+```
+
+It accepts only the expected archive/manifest pair, rejects symlink or
+nonregular entries, and streams the archive through SHA-256. Manifest content
+cannot select another filename. Checksums detect corruption; they do not
+replace obtaining the artifact from a trusted repository/workflow. No
+container-registry push or Docker Hub account is needed to load this archive.
+
+The archive is produced **after** container execution and binary vulnerability
+checks pass. A second CI job downloads that exact artifact on another runner.
+It first appends bytes to a temporary copy and verifies rejection, then loads
+the original through the checksum gate. The Dockerfile is moved out of the
+checkout before this test, so source rebuilding cannot substitute for loading
+the archive. The loaded image repeats the full non-root/read-only HTTP/TLS,
+validation, version and exit-code tests, including source-label verification.
+
+On Linux, the same downloaded-image integration check can be run with:
+
+```sh
+python3 scripts/test_container.py --revision FULL_SOURCE_COMMIT \
+  --image uptime-monitor:FULL_SOURCE_COMMIT \
+  --artifact-directory /path/to/extracted-artifact
+```
+
+Replace `FULL_SOURCE_COMMIT` with the full 40-character workflow source SHA.
+This mode verifies before invoking Docker and has no build fallback. Docker,
+Python 3 and OpenSSL are required for its temporary local test servers; merely
+loading and running the image needs only Docker. The native package checker
+and Docker archive checker are independent, and their checksums/manifests
+should be kept in separate artifact folders.

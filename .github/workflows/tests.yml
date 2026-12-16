@@ -245,15 +245,77 @@ jobs:
           go-version: '1.27.5'
           check-latest: true
           cache: false
+      - name: Test the pre-load checksum gate
+        run: python3 -m unittest discover -s scripts -p 'test_container_artifact.py' -v
       - name: Build image and check its actual executable
         env:
           EXPECTED_REVISION: ${{ github.sha }}
         run: |
           python3 scripts/test_container.py --revision "$EXPECTED_REVISION" \
-            --binary-out "$RUNNER_TEMP/container-uptime-monitor"
+            --image "uptime-monitor:$EXPECTED_REVISION" --binary-out "$RUNNER_TEMP/container-uptime-monitor"
       - name: Scan the executable extracted from the image
         shell: bash
         run: |
           set -euo pipefail
           GOBIN="$RUNNER_TEMP/container-security-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           "$RUNNER_TEMP/container-security-tools/govulncheck" -mode=binary "$RUNNER_TEMP/container-uptime-monitor"
+      - name: Package the tested image with its checksum
+        shell: bash
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/container-dist"
+          docker save "uptime-monitor:$EXPECTED_REVISION" | gzip -n > "$RUNNER_TEMP/container-dist/uptime-monitor_linux_amd64_docker.tar.gz"
+          cd "$RUNNER_TEMP/container-dist"
+          sha256sum uptime-monitor_linux_amd64_docker.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: uptime-monitor-container-${{ github.sha }}
+          path: ${{ runner.temp }}/container-dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  downloaded-container:
+    name: Run downloaded container without rebuilding
+    needs: container
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: uptime-monitor-container-${{ github.sha }}
+          path: ${{ runner.temp }}/downloaded-container
+      - name: Reject a corrupted downloaded archive before loading
+        env:
+          ARTIFACT_DIRECTORY: ${{ runner.temp }}/downloaded-container
+        run: |
+          python3 - <<'PYCODE'
+          import os, pathlib, shutil, tempfile
+          from scripts.container_artifact import ARCHIVE_NAME, verify_archive
+          with tempfile.TemporaryDirectory() as temp:
+              folder = pathlib.Path(temp)
+              for source in pathlib.Path(os.environ["ARTIFACT_DIRECTORY"]).iterdir():
+                  shutil.copyfile(source, folder / source.name)
+              with (folder / ARCHIVE_NAME).open("ab") as stream:
+                  stream.write(b"tampered")
+              try:
+                  verify_archive(folder)
+              except ValueError as error:
+                  if "SHA256 mismatch" not in str(error):
+                      raise
+                  print("Corrupted downloaded image rejected before Docker load")
+              else:
+                  raise RuntimeError("corrupted image was accepted")
+          PYCODE
+      - name: Load and exercise the actual downloaded image
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          mv Dockerfile "$RUNNER_TEMP/Dockerfile.must-not-build"
+          python3 scripts/test_container.py --revision "$EXPECTED_REVISION" \
+            --image "uptime-monitor:$EXPECTED_REVISION" \
+            --artifact-directory "$RUNNER_TEMP/downloaded-container"
