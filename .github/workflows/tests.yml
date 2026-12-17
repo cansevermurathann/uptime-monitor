@@ -40,6 +40,10 @@ jobs:
         shell: bash
         run: go build -o "uptime-monitor$(go env GOEXE)" .
 
+      - name: Validate actual JUnit XML with an independent parser
+        shell: bash
+        run: python scripts/test_junit.py --binary "./uptime-monitor$(go env GOEXE)"
+
       - name: Run the Windows executable
         if: runner.os == 'Windows'
         shell: pwsh

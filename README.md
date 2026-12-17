@@ -111,6 +111,20 @@ artifact, or build with `docker build -t uptime-monitor .`. See
 [container usage and validation](https://github.com/cansevermurathann/uptime-monitor/blob/main/docs/container.md) for network, mount and
 provenance details.
 
+## CI test reports
+
+Write a JUnit XML report for service checks:
+
+```sh
+./uptime-monitor -junit -summary -file targets.txt > health-report.xml
+```
+
+Each configured target becomes a uniquely named test case. Failed status,
+content, latency and certificate policies become test failures; the process still
+exits nonzero. Summaries stay on stderr so stdout remains valid XML. See
+[JUnit output and CI examples](docs/guide.md#junit-xml-for-ci) for report handling
+and privacy details.
+
 ## Server cooldown hints
 
 For final HTTP 429/503 responses, valid `Retry-After` hints appear as

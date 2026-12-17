@@ -87,6 +87,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	prometheusOutput := flags.Bool("prometheus", false, "write Prometheus text exposition for textfile collectors")
 	validateConfig := flags.Bool("validate-config", false, "validate configuration without network checks or snapshot writes; print a JSON count report")
 	showVersion := flags.Bool("version", false, "print JSON build provenance and exit without checking targets")
+	junitOutput := flags.Bool("junit", false, "write one JUnit XML report to stdout for CI test reporting")
 	jsonOutput := flags.Bool("json", false, "write one JSON object per target")
 	maxHeaderBytes := flags.Int64("max-header-bytes", 64*1024, "maximum response-header bytes per target (1-16777216; default 65536)")
 	maxTotalLatency := flags.Duration("max-total-latency", 0, "fail successful checks above this total check duration (0 disables)")
@@ -120,6 +121,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	}
 	if *maxRedirects < 0 || *maxRedirects > 10 {
 		fmt.Fprintln(diagnostics, "max-redirects must be from 0 to 10")
+		return 2
+	}
+	if *junitOutput && (*jsonOutput || *prometheusOutput || *prometheusFile != "") {
+		fmt.Fprintln(diagnostics, "junit cannot be combined with json, prometheus or prometheus-file")
 		return 2
 	}
 	if *prometheusFile != "" && (*prometheusOutput || *jsonOutput) {
@@ -326,6 +331,12 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 			return 2
 		}
 	}
+	if *junitOutput {
+		if err := writeJUnit(out, results); err != nil {
+			fmt.Fprintln(diagnostics, "write results:", err)
+			return 2
+		}
+	}
 	exitCode := 0
 	for _, result := range results {
 		target := result.URL
@@ -334,7 +345,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if result.State != "UP" {
 			exitCode = 1
 		}
-		if *prometheusOutput || snapshot != nil {
+		if *prometheusOutput || snapshot != nil || *junitOutput {
 			continue
 		}
 		responseDetails := ""
