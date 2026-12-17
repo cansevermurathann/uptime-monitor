@@ -2129,3 +2129,60 @@ validation branch does not disable later health checks.
 
 The separate validate-then-run workflow follows the same operational pattern
 as [Prometheus configuration checks](https://prometheus.io/docs/prometheus/latest/command-line/promtool/#promtool-check-config).
+
+
+## Server cooldown hints
+
+A final HTTP **429 Too Many Requests** or **503 Service Unavailable** response
+can advise a cooldown using `Retry-After`. The monitor observes this hint without
+changing success policies, exit codes, or request counts. For example,
+`-expect-status 503` can report UP and still expose a hint. Headers on intermediate
+redirects and other final status codes are ignored. A hint already observed is
+retained if a later response-body assertion encounters a read error.
+
+- JSON: optional integer `retry_after_seconds` (a valid zero is preserved).
+- Text: optional `retry_after=12s` beside the response observations.
+- Prometheus stdout and atomic snapshots: optional gauge
+  `uptime_monitor_retry_after_seconds{target="...",check_index="1"} 12`.
+
+The value must be one unambiguous field: nonnegative decimal seconds within
+signed 64-bit range, or an HTTP date accepted by Go's `http.ParseTime`.
+Only surrounding HTTP whitespace (space/tab) is trimmed. Duplicate fields,
+comma-joined values, negatives, fractions, overflow and invalid dates are omitted;
+missing or invalid hints are never invented as zero. HTTP dates contain a comma
+and are parsed whole. Dates use the client's wall clock at response observation,
+round positive subsecond waits upward to whole seconds, and clamp elapsed dates
+to zero. Clock skew can affect date-based hints. Distant dates are converted using
+Unix seconds rather than `time.Duration` to avoid its much smaller range.
+
+This is untrusted advisory metadata, not a promise of recovery or an automatic
+retry schedule. A downstream scheduler should apply its own limits before using
+it. The raw header is never stored in results or metric labels. Existing target
+query/fragment redaction and stable check indexes also apply to this metric.
+The tool does not sleep, retry, or issue additional requests for a cooldown hint.
+
+Local demo, first terminal (Python standard library only):
+
+```sh
+python - <<'PYDEMO'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(503)
+        self.send_header("Retry-After", "12")
+        self.end_headers()
+HTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+PYDEMO
+```
+
+Second terminal:
+
+```sh
+./uptime-monitor -proxy-mode direct -json http://127.0.0.1:8000/health
+# One request, status 503, DOWN, retry_after_seconds: 12; exit 1.
+./uptime-monitor -proxy-mode direct -prometheus http://127.0.0.1:8000/health
+# One separate check; retry-after gauge 12; exit 1.
+```
+
+References: [RFC 9110 Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#name-retry-after)
+and [RFC 6585 HTTP 429](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).

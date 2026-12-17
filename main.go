@@ -21,6 +21,7 @@ import (
 )
 
 type CheckResult struct {
+	RetryAfterSeconds *int64     `json:"retry_after_seconds,omitempty"`
 	FailureReasons    []string   `json:"failure_reasons,omitempty"`
 	FirstByteMS       *float64   `json:"first_byte_ms,omitempty"`
 	CheckIndex        int        `json:"check_index,omitempty"`
@@ -343,6 +344,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if result.HTTPVersion != "" {
 			responseDetails += fmt.Sprintf(" http_version=%q", result.HTTPVersion)
 		}
+		if result.RetryAfterSeconds != nil {
+			responseDetails += fmt.Sprintf(" retry_after=%ds", *result.RetryAfterSeconds)
+		}
 		if result.FirstByteMS != nil {
 			responseDetails += fmt.Sprintf(" first_byte=%s", time.Duration(*result.FirstByteMS*float64(time.Millisecond)))
 		}
@@ -504,6 +508,7 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 	} else {
 		result.HTTPVersion = observedHTTPVersion(response)
 		result.Status = response.StatusCode
+		result.RetryAfterSeconds = responseRetryAfter(response, time.Now())
 		if len(expectedHeaders) > 0 {
 			matches := headersMatch(response.Header, expectedHeaders)
 			result.HeadersMatch = &matches

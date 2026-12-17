@@ -68,6 +68,7 @@ func TestPrometheusExpositionWithPromtool(t *testing.T) {
 		case "/redirect":
 			http.Redirect(w, r, "/ok", 302)
 		case "/fail":
+			w.Header().Set("Retry-After", "12")
 			w.WriteHeader(503)
 		case "/json":
 			w.Header().Set("Content-Type", "application/json")
@@ -93,7 +94,7 @@ func TestPrometheusExpositionWithPromtool(t *testing.T) {
 		snapshot                        bool
 	}{
 		{name: "healthy duplicate redacted targets", targets: []string{server.URL + "/ok?private-first-marker", server.URL + "/ok?private-second-marker"}, required: []string{`check_index="1"} 1`, `check_index="2"} 1`, `state="UP"`, `uptime_monitor_first_response_byte_duration_seconds{`, `uptime_monitor_connection_reused{`}, absent: []string{"\nuptime_monitor_check_failure{"}},
-		{name: "HTTP failure", targets: []string{server.URL + "/fail"}, code: 1, required: []string{`state="DOWN"`, `reason="status"} 1`}},
+		{name: "HTTP failure", targets: []string{server.URL + "/fail"}, code: 1, required: []string{`state="DOWN"`, `reason="status"} 1`, `uptime_monitor_retry_after_seconds{target="` + server.URL + `/fail",check_index="1"} 12`}},
 		{name: "JSON mismatch", args: []string{"-expect-json", `{"pointer":"/status","value":"healthy"}`}, targets: []string{server.URL + "/json"}, code: 1, required: []string{`state="MISMATCH"`, `reason="json"} 1`}},
 		{name: "latency failure", args: []string{"-max-latency", "1ns"}, targets: []string{server.URL + "/ok"}, code: 1, required: []string{`state="SLOW"`, `reason="response_header_latency"} 1`}},
 		{name: "same-origin redirect", args: []string{"-max-redirects", "1"}, targets: []string{server.URL + "/redirect"}, required: []string{`state="UP"`, `uptime_monitor_first_response_byte_duration_seconds{`}},

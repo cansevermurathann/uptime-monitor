@@ -111,6 +111,15 @@ artifact, or build with `docker build -t uptime-monitor .`. See
 [container usage and validation](https://github.com/cansevermurathann/uptime-monitor/blob/main/docs/container.md) for network, mount and
 provenance details.
 
+## Server cooldown hints
+
+For final HTTP 429/503 responses, valid `Retry-After` hints appear as
+`retry_after_seconds` in JSON, `retry_after=12s` in text, and
+`uptime_monitor_retry_after_seconds` in Prometheus output and snapshots.
+This helps operators diagnose rate limiting and temporary overload. Checks still
+run once; the monitor never sleeps or retries automatically. See the
+[parsing contract and local demo](docs/guide.md#server-cooldown-hints).
+
 ## Explore further
 
 - [Full CLI user guide and examples](docs/guide.md)
