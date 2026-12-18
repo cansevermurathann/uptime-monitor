@@ -85,6 +85,9 @@ func writePrometheus(out io.Writer, results []CheckResult, completedAt time.Time
 	if err := writeHTTPVersionInfo(out, results); err != nil {
 		return err
 	}
+	if err := writeTLSKeyExchangeInfo(out, results); err != nil {
+		return err
+	}
 	if err := writeTLSConnectionInfo(out, results); err != nil {
 		return err
 	}

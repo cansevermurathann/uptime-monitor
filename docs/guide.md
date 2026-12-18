@@ -2277,3 +2277,70 @@ and process exits. Go tests also cover XML escaping, all failure states, cancele
 batches and output stream errors. Live GitLab ingestion is not exercised here.
 
 Reference: [GitLab's documented JUnit subset and report setup](https://docs.gitlab.com/ci/testing/unit_test_reports/).
+
+
+## TLS key exchange observations
+
+A TLS version and cipher suite alone do not identify the key exchange selected
+for a connection. The monitor now observes Go's `tls.ConnectionState.CurveID`
+from the final accepted HTTP response and exposes its standard-library name:
+
+- JSON: optional `"tls_key_exchange":"X25519MLKEM768"`.
+- Text: optional `tls_key_exchange="X25519MLKEM768"` beside TLS metadata.
+- Prometheus stdout and completed `.prom` snapshots: info gauge
+  `uptime_monitor_tls_key_exchange_info{target="https://localhost:8443/health",check_index="1",key_exchange="X25519MLKEM768"} 1`.
+
+The group is reported only for a completed handshake with a verified certificate
+chain and a nonzero group identifier. Plain HTTP, untrusted certificates,
+pre-response errors, canceled checks without an accepted response, and a zero
+identifier omit the JSON field, text detail and metric sample. A zero can mean
+legacy RSA key exchange or unavailable group information; it is not translated
+into a made-up group. Unknown future nonzero identifiers retain Go's bounded
+numeric fallback name. Queries/fragments remain redacted; input ordinals keep
+identical redacted URLs distinct. No peer names, keys, certificate subjects or
+raw errors become new labels.
+
+This describes the selected connection, not all groups supported by the server.
+A hybrid group observation is not a post-quantum certificate-authentication or
+compliance assessment. Reused connections reflect their original negotiation.
+The observation is retained on HTTP errors and later body-read failures, because
+the TLS connection was already verified. It does not change status/body/latency
+policies, exit codes, JUnit outcomes, request counts, or any client preferences.
+No new flags are required, and production `CurvePreferences` remains unset.
+
+### Run and interpret locally
+
+Using the existing trusted local HTTPS setup from the TLS guide:
+
+```sh
+./uptime-monitor -proxy-mode direct -ca-file ca.pem -json https://localhost:8443/health
+./uptime-monitor -proxy-mode direct -ca-file ca.pem -prometheus https://localhost:8443/health
+```
+
+The value depends on both peers' supported groups and runtime policy; do not
+expect every TLS 1.3 server to negotiate a hybrid group. To reproduce both
+classical and hybrid observations without public endpoints, run the included
+local-server tests:
+
+```sh
+go test -race -run '^TestTLSKeyExchangeRealNegotiationAndOutputModes$' -v .
+```
+
+They restrict only local test servers to P-384 with TLS 1.2/1.3 or
+X25519MLKEM768 with TLS 1.3, compare against the server's independently observed
+negotiation, and exercise JSON, text, Prometheus and snapshots with duplicate
+redacted targets. Healthy, HTTP 503 and truncated-body responses are covered.
+Other tests cover missing/unverified state and output errors. The Prometheus
+CI contract additionally runs the actual compiled CLI against a hybrid TLS
+server and validates the emitted info sample using pinned `promtool`.
+
+### Research context (18 December 2026)
+
+This feature was informed by the Go team's
+[17 December 2026 TLS transition update](https://go.dev/blog/go-256ecc-pqc)
+and Blackbox Exporter's
+[5 December 2026 v0.30.0 key-exchange metric](https://github.com/prometheus/blackbox_exporter/releases/tag/v0.30.0).
+The project already builds with the supported Go 1.27.5 and 1.26.12 patches
+released on 8 December; no dependency or toolchain change was needed.
+See [`crypto/tls.ConnectionState`](https://pkg.go.dev/crypto/tls#ConnectionState)
+for the observation API. This implementation uses only Go's standard library.

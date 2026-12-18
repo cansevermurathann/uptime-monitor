@@ -83,7 +83,7 @@ func TestPrometheusExpositionWithPromtool(t *testing.T) {
 	secure := httptest.NewUnstartedServer(handler)
 	secure.EnableHTTP2 = true
 	secure.Config.ErrorLog = log.New(io.Discard, "", 0)
-	secure.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	secure.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}}
 	secure.StartTLS()
 	defer secure.Close()
 	caPath := writeCA(t, ca)
@@ -98,8 +98,8 @@ func TestPrometheusExpositionWithPromtool(t *testing.T) {
 		{name: "JSON mismatch", args: []string{"-expect-json", `{"pointer":"/status","value":"healthy"}`}, targets: []string{server.URL + "/json"}, code: 1, required: []string{`state="MISMATCH"`, `reason="json"} 1`}},
 		{name: "latency failure", args: []string{"-max-latency", "1ns"}, targets: []string{server.URL + "/ok"}, code: 1, required: []string{`state="SLOW"`, `reason="response_header_latency"} 1`}},
 		{name: "same-origin redirect", args: []string{"-max-redirects", "1"}, targets: []string{server.URL + "/redirect"}, required: []string{`state="UP"`, `uptime_monitor_first_response_byte_duration_seconds{`}},
-		{name: "HTTP2 TLS and expiry reasons", args: []string{"-ca-file", caPath, "-cert-expiry", "2h", "-cert-chain-expiry", "2h"}, targets: []string{secure.URL + "/ok"}, code: 1, required: []string{`version="HTTP/2.0"`, `state="EXPIRING"`, `uptime_monitor_tls_connection_info{`, `uptime_monitor_tls_expiry_timestamp_seconds{`, `uptime_monitor_tls_chain_expiry_timestamp_seconds{`, `reason="certificate_expiry"} 1`, `reason="certificate_chain_expiry"} 1`}},
-		{name: "unverified TLS has no fabricated observations", targets: []string{secure.URL + "/ok"}, code: 1, required: []string{`state="DOWN"`, `reason="request"} 1`}, absent: []string{"\nuptime_monitor_tls_connection_info{", "\nuptime_monitor_tls_expiry_timestamp_seconds{", "\nuptime_monitor_tls_chain_expiry_timestamp_seconds{", "\nuptime_monitor_first_response_byte_duration_seconds{"}},
+		{name: "HTTP2 TLS and expiry reasons", args: []string{"-ca-file", caPath, "-cert-expiry", "2h", "-cert-chain-expiry", "2h"}, targets: []string{secure.URL + "/ok"}, code: 1, required: []string{`version="HTTP/2.0"`, `state="EXPIRING"`, `uptime_monitor_tls_connection_info{`, `uptime_monitor_tls_key_exchange_info{target="` + secure.URL + `/ok",check_index="1",key_exchange="X25519MLKEM768"} 1`, `uptime_monitor_tls_expiry_timestamp_seconds{`, `uptime_monitor_tls_chain_expiry_timestamp_seconds{`, `reason="certificate_expiry"} 1`, `reason="certificate_chain_expiry"} 1`}},
+		{name: "unverified TLS has no fabricated observations", targets: []string{secure.URL + "/ok"}, code: 1, required: []string{`state="DOWN"`, `reason="request"} 1`}, absent: []string{"\nuptime_monitor_tls_key_exchange_info{", "\nuptime_monitor_tls_connection_info{", "\nuptime_monitor_tls_expiry_timestamp_seconds{", "\nuptime_monitor_tls_chain_expiry_timestamp_seconds{", "\nuptime_monitor_first_response_byte_duration_seconds{"}},
 		{name: "completed failed snapshot", snapshot: true, targets: []string{server.URL + "/ok", server.URL + "/fail"}, code: 1, required: []string{`state="UP"`, `state="DOWN"`, `check_index="2",reason="status"} 1`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

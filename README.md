@@ -111,6 +111,15 @@ artifact, or build with `docker build -t uptime-monitor .`. See
 [container usage and validation](https://github.com/cansevermurathann/uptime-monitor/blob/main/docs/container.md) for network, mount and
 provenance details.
 
+## TLS key exchange visibility
+
+Verified HTTPS responses report the negotiated key exchange as
+`tls_key_exchange` in JSON/text and `uptime_monitor_tls_key_exchange_info` in
+Prometheus output. For example, this distinguishes `X25519MLKEM768` from a
+classical group without guessing from the TLS version or cipher suite.
+Production clients retain Go's default negotiation preferences. See
+[TLS group observations and local verification](docs/guide.md#tls-key-exchange-observations).
+
 ## CI test reports
 
 Write a JUnit XML report for service checks:

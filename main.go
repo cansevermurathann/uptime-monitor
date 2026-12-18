@@ -36,6 +36,7 @@ type CheckResult struct {
 	ErrorKind         string     `json:"error_kind,omitempty"`
 	TLSVersion        string     `json:"tls_version,omitempty"`
 	TLSCipherSuite    string     `json:"tls_cipher_suite,omitempty"`
+	TLSKeyExchange    string     `json:"tls_key_exchange,omitempty"`
 	TLSChainExpiresAt *time.Time `json:"tls_chain_expires_at,omitempty"`
 	TLSExpiresAt      *time.Time `json:"tls_expires_at,omitempty"`
 	HeadersMatch      *bool      `json:"headers_match,omitempty"`
@@ -352,6 +353,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if result.TLSVersion != "" && result.TLSCipherSuite != "" {
 			responseDetails = fmt.Sprintf(" tls_version=%q tls_cipher_suite=%q", result.TLSVersion, result.TLSCipherSuite)
 		}
+		if result.TLSKeyExchange != "" {
+			responseDetails += fmt.Sprintf(" tls_key_exchange=%q", result.TLSKeyExchange)
+		}
 		if result.HTTPVersion != "" {
 			responseDetails += fmt.Sprintf(" http_version=%q", result.HTTPVersion)
 		}
@@ -533,6 +537,7 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 			result.TLSChainExpiresAt = verifiedChainExpiry(response.TLS.VerifiedChains)
 			result.TLSVersion = tls.VersionName(response.TLS.Version)
 			result.TLSCipherSuite = tls.CipherSuiteName(response.TLS.CipherSuite)
+			result.TLSKeyExchange = observedTLSKeyExchange(response.TLS)
 		}
 		defer response.Body.Close()
 		if expectedBody != "" || len(expectedJSON) > 0 {
