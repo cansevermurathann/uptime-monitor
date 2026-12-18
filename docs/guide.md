@@ -2344,3 +2344,84 @@ The project already builds with the supported Go 1.27.5 and 1.26.12 patches
 released on 8 December; no dependency or toolchain change was needed.
 See [`crypto/tls.ConnectionState`](https://pkg.go.dev/crypto/tls#ConnectionState)
 for the observation API. This implementation uses only Go's standard library.
+
+
+## Require response headers to be absent
+
+Use repeatable `-expect-header-absent NAME` to require a field to be absent from
+the final accepted response's **initial header section**. For example, if your
+public health endpoint is intended to avoid session creation and debug output:
+
+```sh
+./uptime-monitor -expect-header-absent Set-Cookie -expect-header-absent X-Debug \
+  -expect-content-type application/json -json https://example.com/health
+```
+
+This is an operator-selected endpoint contract, not a universal rule that
+cookies or debug headers are wrong on every service. The checker reports the
+observation; it does not change server configuration or remove headers.
+
+- Names use HTTP field-name syntax and compare case-insensitively. Whitespace,
+  colons/values, control characters and non-ASCII names are invalid. Repeated
+  case variants are deduplicated. An empty field value still counts as present,
+  as does any value among repeated fields.
+- All exact `-expect-header`, media-type `-expect-content-type` and absence
+  assertions must pass. Requiring the same field to be present and absent is
+  rejected as configuration error 2 before requests. Validation also applies
+  during `-validate-config`, which still makes no service requests.
+- `Content-Encoding`, `Content-Length`, `Transfer-Encoding` and `Trailer` are
+  intentionally unsupported by this option. Go's HTTP transport can transform,
+  remove or represent these fields outside the header map. Their absence cannot
+  be proved reliably from this view; they fail configuration validation instead
+  of producing a potentially false passing result.
+- Checks support GET and HEAD, HTTP/1.1 and HTTP/2. They inspect only the response
+  accepted under the configured redirect policy. Intermediate redirect headers,
+  informational responses and body trailer fields are outside this contract.
+  A missing observation after a connection error/cancellation is not fabricated
+  as `headers_match:true`. Response headers are observed before body assertions.
+
+On a passing response JSON includes `headers_match:true`; a forbidden field
+produces `headers_match:false`, state MISMATCH (unless an earlier policy has
+priority), exit 1 and fixed failure reason `response_headers`. HTTP 503 plus a
+forbidden field keeps DOWN and reports both `status` and `response_headers`.
+Existing text, summaries, Prometheus stdout/snapshots and JUnit all share these
+policy outcomes. No new metric family or labels are introduced. Cookie values,
+header names/values supplied by the operator, and raw server fields are not
+copied into results or failure details. Existing visible URL paths and query/
+fragment redaction still apply.
+
+### Local demo
+
+First terminal (Python standard library):
+
+```sh
+python - <<'PYDEMO'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(204)
+        if self.path == "/cookie":
+            self.send_header("Set-Cookie", "demo_session=example; HttpOnly")
+        self.end_headers()
+HTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+PYDEMO
+```
+
+Second terminal:
+
+```sh
+./uptime-monitor -proxy-mode direct -expect-header-absent Set-Cookie -json \
+  http://127.0.0.1:8000/clean http://127.0.0.1:8000/cookie
+# UP then MISMATCH; headers_match true then false; exit 1, no cookie value.
+```
+
+For CI, replace `-json` with `-junit` and redirect stdout to a `.xml` report.
+The monitor's normal nonzero exit still fails an unhealthy job. Go tests cover
+empty/repeated fields, mixed-case names, contradictory/unsupported configuration,
+GET/HEAD, HTTP/2, redirect/trailer scope, privacy and combined policies. The CI
+also executes actual Linux and Windows binaries with a cookie response and
+parses their failing JUnit report independently using Python. Pinned `promtool`
+validates actual CLI exposition for the HTTP/2 absence-policy failure.
+
+References: [RFC 9110 field names](https://www.rfc-editor.org/rfc/rfc9110.html#name-field-names)
+and [Go HTTP response representation](https://pkg.go.dev/net/http#Response).

@@ -60,6 +60,11 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		rawHeaders = append(rawHeaders, value)
 		return nil
 	})
+	var absentHeaders []string
+	flags.Func("expect-header-absent", "require NAME to be absent from the final response headers (repeatable)", func(value string) error {
+		absentHeaders = append(absentHeaders, value)
+		return nil
+	})
 	var expectedJSONRaw []string
 	flags.Func("expect-json", "require JSON assertion {\"pointer\":\"/status\",\"value\":\"healthy\"} in a GET response of at most 64 KiB (repeatable; all must match)", func(value string) error {
 		expectedJSONRaw = append(expectedJSONRaw, value)
@@ -153,6 +158,12 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	if contentTypeExpectation != nil {
 		expectedHeaders = append(expectedHeaders, *contentTypeExpectation)
 	}
+	absentExpectations, err := parseAbsentHeaderExpectations(absentHeaders, expectedHeaders)
+	if err != nil {
+		fmt.Fprintln(diagnostics, err)
+		return 2
+	}
+	expectedHeaders = append(expectedHeaders, absentExpectations...)
 	var expectedJSON jsonExpectations
 	if len(expectedJSONRaw) > 0 && *method != http.MethodGet {
 		fmt.Fprintln(diagnostics, "expect-json requires GET")

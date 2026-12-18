@@ -22,6 +22,8 @@ def main():
         def do_GET(self):
             Handler.requests += 1
             self.send_response(503 if "bad" in self.path else 200)
+            if "cookie" in self.path:
+                self.send_header("Set-Cookie", "private-cookie=1")
             self.end_headers()
             self.wfile.write(b"private-server-response")
 
@@ -71,6 +73,15 @@ def main():
         result = invoke("-json", url)
         assert result.returncode == 2 and result.stdout == b""
         assert Handler.requests == 4, "invalid output modes sent a request"
+        result = invoke("-expect-header-absent", "set-cookie", url + "?cookie=private-marker")
+        assert result.returncode == 1 and Handler.requests == 5
+        suite = ET.fromstring(result.stdout).find("testsuite")
+        assert suite.attrib["failures"] == "1"
+        failure = suite.find("testcase/failure")
+        assert failure.attrib["type"] == "MISMATCH"
+        assert "failure_reasons=response_headers" in failure.text
+        assert b"private-" not in result.stdout
+
         print("JUnit CLI contract passed: independent XML parser, mixed/healthy/invalid exits, privacy and stable duplicate identities")
     finally:
         server.shutdown()

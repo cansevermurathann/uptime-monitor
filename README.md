@@ -111,6 +111,21 @@ artifact, or build with `docker build -t uptime-monitor .`. See
 [container usage and validation](https://github.com/cansevermurathann/uptime-monitor/blob/main/docs/container.md) for network, mount and
 provenance details.
 
+## Catch unwanted response headers
+
+Check that a health endpoint does not issue a session cookie or expose a debug
+header:
+
+```sh
+./uptime-monitor -expect-header-absent Set-Cookie -expect-header-absent X-Debug \
+  -json http://localhost:8000/health
+```
+
+A present field fails even when its value is empty. Names are case-insensitive;
+results use the existing `MISMATCH` state and `response_headers` failure reason.
+See [header absence checks](docs/guide.md#require-response-headers-to-be-absent)
+for supported fields, final-response scope and a local demo.
+
 ## TLS key exchange visibility
 
 Verified HTTPS responses report the negotiated key exchange as
