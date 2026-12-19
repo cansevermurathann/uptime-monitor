@@ -84,7 +84,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	method := flags.String("method", http.MethodGet, "HTTP request method (GET or HEAD)")
 	maxRedirects := flags.Int("max-redirects", 0, "follow up to this many same-origin HTTP redirects (0-10; 0 disables)")
 	expectedHTTPVersion := flags.String("expect-http-version", "", "require observed HTTP version 1.0, 1.1, or 2.0 (empty accepts any)")
-	expectedStatus := flags.Int("expect-status", 0, "require an exact final HTTP status (0 accepts any 2xx)")
+	expectedStatus := flags.String("expect-status", "0", "accept listed final HTTP statuses, e.g. 200,204 (0 alone accepts any 2xx)")
 	file := flags.String("file", "", "read one HTTP URL per line (use - for stdin)")
 	maxTargets := flags.Int("max-targets", 1000, "maximum combined targets from arguments and file/stdin (1-10000)")
 	workers := flags.Int("concurrency", 1, "maximum simultaneous requests (1-32)")
@@ -197,8 +197,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		fmt.Fprintln(diagnostics, "method must be GET or HEAD")
 		return 2
 	}
-	if *expectedStatus != 0 && (*expectedStatus < 200 || *expectedStatus > 599) {
-		fmt.Fprintln(diagnostics, "expect-status must be 0 or an HTTP status from 200 to 599")
+	expectedStatuses, err := parseStatusExpectation(*expectedStatus)
+	if err != nil {
+		fmt.Fprintln(diagnostics, err)
 		return 2
 	}
 
@@ -311,7 +312,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	}
 	policy := checkPolicy{
 		expectedHTTPVersion: *expectedHTTPVersion,
-		expectedStatus:      *expectedStatus,
+		expectedStatuses:    expectedStatuses,
 		maxLatency:          *maxLatency,
 		maxTotalLatency:     *maxTotalLatency,
 		certExpiry:          *certExpiry,

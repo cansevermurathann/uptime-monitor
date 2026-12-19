@@ -479,6 +479,73 @@ A different response is DOWN with exit code 1. Connection errors remain DOWN
 regardless of the expected code. The latency budget also applies to responses
 that match an explicit expected status.
 
+### Accept selected status codes
+
+Pass a comma-separated set to the same flag when several final statuses are
+valid, but accepting every 2xx would be too broad:
+
+```sh
+./uptime-monitor -expect-status 200,204 -json -file targets.txt
+```
+
+Only listed codes pass the status policy: 200 and 204 pass this example; 201 is
+DOWN even though it belongs to 2xx. The default (omitted flag or `-expect-status
+0`) still accepts all 2xx. Single-code commands such as `-expect-status 204`
+retain their behavior. Sets replace the default rule, rather than adding to it.
+The same set applies to all targets in one invocation.
+
+Codes must be 200 through 599. Space/tab around list items is allowed, duplicate
+codes are deduplicated, and ordinary Go integer flag syntax remains compatible
+(decimal codes are recommended). The complete option value is limited to 4096
+bytes. Empty lists/items, ranges (`200-204`), wildcards (`2xx`), out-of-range
+codes and `0` mixed with any other item are configuration errors (exit 2).
+Diagnostics never echo the supplied value. Repeating the option retains the
+last occurrence, as before; use one comma-separated value to specify a set.
+
+All validation finishes before HTTP requests or Prometheus snapshot staging;
+invalid values preserve any existing `.prom` file. `-validate-config` validates
+the set without service requests. `-version` retains its existing precedence.
+
+Status acceptance does not override other policies: an allowed 503 with a body
+mismatch is MISMATCH; an allowed status exceeding a latency budget is SLOW.
+Connection/body-read failures remain DOWN. Only the final response accepted by
+the redirect policy is evaluated; selecting a 3xx does not enable redirects or
+perform extra requests. The standard output formats, summaries, JUnit reports,
+exit codes and fixed `status` failure reason remain consistent. No new metric
+labels or metadata fields are added.
+
+#### Local status-set demo
+
+First terminal, using only Python's standard library:
+
+```sh
+python - <<'PYDEMO'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        code = {"/ready": 200, "/idle": 204, "/unexpected": 201}.get(self.path, 404)
+        self.send_response(code)
+        self.end_headers()
+HTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+PYDEMO
+```
+
+Second terminal:
+
+```sh
+./uptime-monitor -proxy-mode direct -expect-status 200,204 -json \
+  http://127.0.0.1:8000/ready http://127.0.0.1:8000/idle \
+  http://127.0.0.1:8000/unexpected
+# UP (200), UP (204), DOWN (201); process exits 1.
+```
+
+Local HTTP tests cover GET/HEAD, every output mode, default/single/set behavior,
+final redirects, body-policy interactions, invalid configuration and snapshot
+preservation. CI runs actual Linux/Windows executables with Python's independent
+JUnit parser and checks actual Prometheus exposition with pinned `promtool`.
+The explicit-set approach was informed by Blackbox Exporter's documented
+[`valid_status_codes` option](https://github.com/prometheus/blackbox_exporter/blob/master/CONFIGURATION.md#http_probe).
+
 ## Check with HEAD
 
 Use HEAD for endpoints that support availability checks without transferring
@@ -1968,7 +2035,7 @@ The fixed reason vocabulary, in stable output order:
 | Reason | Meaning |
 | --- | --- |
 | `request` | A request or assertion-body read failed; see the existing `error_kind` for its sanitized category |
-| `status` | The observed status failed the default 2xx rule or the configured exact status |
+| `status` | The observed status failed the default 2xx rule or the configured explicit status set |
 | `http_version` | The observed protocol failed `-expect-http-version` |
 | `response_headers` | At least one exact header or content-type assertion failed |
 | `body` | The configured body substring was absent from the inspected prefix |

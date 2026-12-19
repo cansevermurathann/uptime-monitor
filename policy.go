@@ -1,10 +1,13 @@
 package main
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 type checkPolicy struct {
 	expectedHTTPVersion string
-	expectedStatus      int
+	expectedStatuses    []int
 	maxLatency          time.Duration
 	maxTotalLatency     time.Duration
 	certExpiry          time.Duration
@@ -38,8 +41,8 @@ func (p checkPolicy) apply(result CheckResult, now time.Time) CheckResult {
 		}
 	}
 	accepted := result.Status >= 200 && result.Status < 300
-	if p.expectedStatus != 0 {
-		accepted = result.Status == p.expectedStatus
+	if len(p.expectedStatuses) > 0 {
+		accepted = slices.Contains(p.expectedStatuses, result.Status)
 	}
 	add(!accepted, "status", "DOWN")
 	add(p.expectedHTTPVersion != "" && result.HTTPVersion != "HTTP/"+p.expectedHTTPVersion, "http_version", "MISMATCH")

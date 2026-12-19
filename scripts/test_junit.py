@@ -21,11 +21,13 @@ def main():
 
         def do_GET(self):
             Handler.requests += 1
-            self.send_response(503 if "bad" in self.path else 200)
+            status = 503 if "bad" in self.path else 204 if "no-content" in self.path else 201 if "created" in self.path else 200
+            self.send_response(status)
             if "cookie" in self.path:
                 self.send_header("Set-Cookie", "private-cookie=1")
             self.end_headers()
-            self.wfile.write(b"private-server-response")
+            if status != 204:
+                self.wfile.write(b"private-server-response")
 
         def log_message(self, *_args):
             pass
@@ -81,6 +83,20 @@ def main():
         assert failure.attrib["type"] == "MISMATCH"
         assert "failure_reasons=response_headers" in failure.text
         assert b"private-" not in result.stdout
+
+        result = invoke("-expect-status", "200,204", url, url + "?no-content", url + "?created")
+        assert result.returncode == 1 and Handler.requests == 8
+        suite = ET.fromstring(result.stdout).find("testsuite")
+        assert suite.attrib["tests"] == "3" and suite.attrib["failures"] == "1"
+        cases = suite.findall("testcase")
+        assert cases[0].find("failure") is None and cases[1].find("failure") is None
+        failure = cases[2].find("failure")
+        assert "status=201" in failure.text and "failure_reasons=status" in failure.text
+        result = invoke("-expect-status", "200,503", url + "?bad")
+        assert result.returncode == 0 and Handler.requests == 9
+        assert ET.fromstring(result.stdout).find("testsuite").attrib["failures"] == "0"
+        result = invoke("-expect-status", "0,204", url)
+        assert result.returncode == 2 and result.stdout == b"" and Handler.requests == 9
 
         print("JUnit CLI contract passed: independent XML parser, mixed/healthy/invalid exits, privacy and stable duplicate identities")
     finally:

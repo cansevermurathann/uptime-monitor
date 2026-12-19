@@ -20,7 +20,7 @@ func TestFailureReasonsAllObservedPoliciesAndStatePrecedence(t *testing.T) {
 	now := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 	expired := now.Add(time.Hour)
 	mismatch := false
-	p := checkPolicy{expectedStatus: 204, expectedHTTPVersion: "2.0", maxLatency: time.Millisecond, maxTotalLatency: time.Millisecond, certExpiry: time.Hour, certChainExpiry: time.Hour}
+	p := checkPolicy{expectedStatuses: []int{204}, expectedHTTPVersion: "2.0", maxLatency: time.Millisecond, maxTotalLatency: time.Millisecond, certExpiry: time.Hour, certChainExpiry: time.Hour}
 	original := CheckResult{State: "UP", Status: 503, HTTPVersion: "HTTP/1.1", HeadersMatch: &mismatch, BodyMatches: &mismatch, JSONMatches: &mismatch, DurationMS: 2, TotalDurationMS: 3, TLSExpiresAt: &expired, TLSChainExpiresAt: &expired}
 	want := []string{"status", "http_version", "response_headers", "body", "json", "response_header_latency", "total_latency", "certificate_expiry", "certificate_chain_expiry"}
 	for _, tc := range []struct {
@@ -66,7 +66,7 @@ func TestFailureReasonsAllObservedPoliciesAndStatePrecedence(t *testing.T) {
 
 func TestFailureReasonsRequestErrorSkipsIncompletePolicies(t *testing.T) {
 	mismatch := false
-	result := (checkPolicy{expectedStatus: 204, maxLatency: time.Nanosecond}).apply(CheckResult{State: "DOWN", Status: 200, Error: "response body read failed", ErrorKind: "request", BodyMatches: &mismatch, DurationMS: 100}, time.Now())
+	result := (checkPolicy{expectedStatuses: []int{204}, maxLatency: time.Nanosecond}).apply(CheckResult{State: "DOWN", Status: 200, Error: "response body read failed", ErrorKind: "request", BodyMatches: &mismatch, DurationMS: 100}, time.Now())
 	if result.State != "DOWN" || !reflect.DeepEqual(result.FailureReasons, []string{"request"}) {
 		t.Fatalf("unexpected incomplete evaluation: %+v", result)
 	}

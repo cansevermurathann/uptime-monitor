@@ -111,6 +111,19 @@ artifact, or build with `docker build -t uptime-monitor .`. See
 [container usage and validation](https://github.com/cansevermurathann/uptime-monitor/blob/main/docs/container.md) for network, mount and
 provenance details.
 
+## Accept selected health statuses
+
+Allow a health endpoint to return either 200 or 204 while rejecting an unexpected
+201 response:
+
+```sh
+./uptime-monitor -expect-status 200,204 -json -file targets.txt
+```
+
+A single code still works, and the default remains any 2xx. Other header, body,
+latency and TLS checks still apply to accepted statuses. See
+[status sets and a local demo](docs/guide.md#accept-selected-status-codes).
+
 ## Catch unwanted response headers
 
 Check that a health endpoint does not issue a session cookie or expose a debug

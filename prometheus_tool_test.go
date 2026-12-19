@@ -70,6 +70,8 @@ func TestPrometheusExpositionWithPromtool(t *testing.T) {
 		case "/fail":
 			w.Header().Set("Retry-After", "12")
 			w.WriteHeader(503)
+		case "/created":
+			w.WriteHeader(201)
 		case "/cookie":
 			w.Header().Add("Set-Cookie", "private-cookie=1")
 			w.Header().Add("Set-Cookie", "")
@@ -100,6 +102,7 @@ func TestPrometheusExpositionWithPromtool(t *testing.T) {
 		{name: "healthy duplicate redacted targets", targets: []string{server.URL + "/ok?private-first-marker", server.URL + "/ok?private-second-marker"}, required: []string{`check_index="1"} 1`, `check_index="2"} 1`, `state="UP"`, `uptime_monitor_first_response_byte_duration_seconds{`, `uptime_monitor_connection_reused{`}, absent: []string{"\nuptime_monitor_check_failure{"}},
 		{name: "HTTP failure", targets: []string{server.URL + "/fail"}, code: 1, required: []string{`state="DOWN"`, `reason="status"} 1`, `uptime_monitor_retry_after_seconds{target="` + server.URL + `/fail",check_index="1"} 12`}},
 		{name: "HTTP2 forbidden response header", args: []string{"-ca-file", caPath, "-expect-header-absent", "set-cookie"}, targets: []string{secure.URL + "/cookie"}, code: 1, required: []string{`version="HTTP/2.0"`, `state="MISMATCH"`, `reason="response_headers"} 1`}},
+		{name: "explicit status set rejects other 2xx", args: []string{"-expect-status", "200,204"}, targets: []string{server.URL + "/json", server.URL + "/ok", server.URL + "/created"}, code: 1, required: []string{`check_index="1",state="UP"} 1`, `check_index="2",state="UP"} 1`, `check_index="3",state="DOWN"} 1`, `check_index="3",reason="status"} 1`}},
 		{name: "JSON mismatch", args: []string{"-expect-json", `{"pointer":"/status","value":"healthy"}`}, targets: []string{server.URL + "/json"}, code: 1, required: []string{`state="MISMATCH"`, `reason="json"} 1`}},
 		{name: "latency failure", args: []string{"-max-latency", "1ns"}, targets: []string{server.URL + "/ok"}, code: 1, required: []string{`state="SLOW"`, `reason="response_header_latency"} 1`}},
 		{name: "same-origin redirect", args: []string{"-max-redirects", "1"}, targets: []string{server.URL + "/redirect"}, required: []string{`state="UP"`, `uptime_monitor_first_response_byte_duration_seconds{`}},
