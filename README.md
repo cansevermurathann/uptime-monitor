@@ -99,12 +99,26 @@ go vet ./...
 
 Tests use local HTTP/TLS servers, generated certificates, temporary files and
 injected transports. The Windows race suite requires a C compiler. CI tests Go
-1.26.12 and 1.27.5 on Linux and Windows, fuzzes JSON, target and request-header
+1.26.12 and 1.27.5 on Linux and Windows, fuzzes JSON, target, request-header and status-set
 parsers, validates Prometheus
 rules and actual CLI metrics with promtool, scans source/binaries with govulncheck,
 and runs the downloaded Windows
 package after checksum and provenance verification. A green run describes that
 commit's checks; a clean scan is not proof that no vulnerabilities exist.
+
+The status-set fuzz target checks bounded input, fixed diagnostics, unique codes,
+canonical round trips, equivalent duplicate/whitespace forms and independent
+results between invocations. Run it locally without service requests:
+
+```sh
+go test -run '^$' -fuzz '^FuzzStatusExpectation$' -fuzztime 10s -parallel 2 -timeout 2m .
+```
+
+CI runs seven bounded fuzz targets for ten seconds each with two workers.
+A failure is minimized and its regression corpus is retained for seven days.
+The seed cases also run in the normal Linux/Windows race suites. This follows
+[Go's native fuzzing guidance](https://go.dev/doc/security/fuzz/); a bounded
+passing run does not prove that every possible input is correct.
 
 Download the tested Linux amd64 image from the workflow’s separate container
 artifact, or build with `docker build -t uptime-monitor .`. See

@@ -106,12 +106,13 @@ jobs:
           go-version: '1.27.5'
           check-latest: true
           cache: false
-      - name: Mutate JSON, target-authority and request-header inputs
+      - name: Mutate JSON, target-authority, request-header and status inputs
         id: fuzz
         shell: bash
         run: |
           set -euo pipefail
-          for target in FuzzJSONAssertions FuzzStrictJSONSurrogatePairs FuzzStrictJSONStringRoundTrip FuzzTargetAuthority FuzzTargetPortRange FuzzRequestHeaders; do
+          for target in FuzzJSONAssertions FuzzStrictJSONSurrogatePairs FuzzStrictJSONStringRoundTrip FuzzTargetAuthority FuzzTargetPortRange FuzzRequestHeaders FuzzStatusExpectation; do
+            echo "Fuzz target: $target"
             go test -run '^$' -fuzz "^${target}$" -fuzztime 10s \
               -fuzzminimizetime 10s -parallel 2 -timeout 2m .
           done
