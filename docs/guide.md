@@ -2492,3 +2492,79 @@ validates actual CLI exposition for the HTTP/2 absence-policy failure.
 
 References: [RFC 9110 field names](https://www.rfc-editor.org/rfc/rfc9110.html#name-field-names)
 and [Go HTTP response representation](https://pkg.go.dev/net/http#Response).
+
+## Require a no-store response directive
+
+Health endpoints should expose their intended caching policy so a deployment can
+catch a missing directive. Check the final response with:
+
+```sh
+./uptime-monitor -expect-no-store -expect-content-type application/json \
+  -expect-json '{"pointer":"/status","value":"healthy"}' -json https://example.com/health
+```
+
+`-expect-no-store` requires a **valueless** `no-store` directive in
+`Cache-Control`, using the directive syntax from
+[RFC 9111 sections 5.2 and 5.2.2.5](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5).
+It works for GET and HEAD. Directive names are case-insensitive; order, spaces,
+tabs and repeated field lines do not affect matching. Empty list members are
+ignored. Valid token or quoted-string arguments on other directives are allowed,
+including quoted commas and escaped quotes. Optional spaces/tabs around `=`
+are tolerated.
+
+Examples:
+
+| Final Cache-Control | Result |
+| --- | --- |
+| `private, No-StOrE` | Pass |
+| Two field lines: `private` and `no-store` | Pass |
+| `no-cache` or `max-age=0` | Fail: no required directive |
+| `extension="private,no-store"` | Fail: quoted text is not a directive |
+| `no-store=true` | Fail: no-store has an argument |
+| `no-store, extension=` | Fail: malformed syntax |
+
+Missing headers, malformed directives or malformed quoted strings fail
+conservatively. Duplicate valueless `no-store` directives are accepted.
+This option checks the presence and syntax of the required directive; it does
+not implement every cache directive's semantics, measure cache behavior, prove
+freshness, or guarantee that intermediaries honor the policy. It sends no extra
+request header and performs no cache-busting request or automatic retry.
+
+The verdict contributes to `headers_match` and the existing `response_headers`
+failure reason. A successful HTTP status with a failed assertion is `MISMATCH`
+(exit 1); other policies still apply, and raw header values are never reported.
+Only final response headers count, including when bounded same-origin redirects
+are enabled. Intermediate responses and trailers cannot satisfy the assertion.
+Combining it with `-expect-header-absent Cache-Control` is rejected before any
+network request or snapshot write. Exact header expectations remain conjunctive.
+`-validate-config` checks configuration only and never fetches headers.
+
+### Local no-store demo
+
+Run this standard-library Python server in another terminal:
+
+```sh
+python - <<'PY'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Health(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "private, no-store" if self.path == "/ready"
+                         else 'extension="no-store"')
+        self.end_headers()
+        self.wfile.write(b'{"status":"healthy"}')
+
+HTTPServer(("127.0.0.1", 8000), Health).serve_forever()
+PY
+```
+
+Then run:
+
+```sh
+./uptime-monitor -proxy-mode direct -expect-no-store -json \
+  http://127.0.0.1:8000/ready http://127.0.0.1:8000/missing
+# /ready: UP. /missing: MISMATCH, response_headers. Process exits 1.
+```
+

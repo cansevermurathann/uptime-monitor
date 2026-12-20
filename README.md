@@ -157,6 +157,19 @@ or Docker image archives. The separate checksum and package execution checks
 still validate integrity and behavior. The method follows the
 [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/).
 
+## Verify health endpoint caching policy
+
+```sh
+./uptime-monitor -expect-no-store -json https://example.com/health
+```
+
+Require a valueless `no-store` directive in the final `Cache-Control` response
+header without depending on directive order or casing. Quoted text containing
+`no-store` cannot produce a false pass. Missing or malformed policy fails with
+the existing `response_headers` reason. This checks the advertised directive,
+not whether a cache actually obeys it or whether a response is fresh. See the
+[parsing contract and local demo](docs/guide.md#require-a-no-store-response-directive).
+
 ## Accept selected health statuses
 
 Allow a health endpoint to return either 200 or 204 while rejecting an unexpected

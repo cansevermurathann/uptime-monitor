@@ -70,6 +70,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		expectedJSONRaw = append(expectedJSONRaw, value)
 		return nil
 	})
+	expectedNoStore := flags.Bool("expect-no-store", false, "require a valueless no-store directive in final response Cache-Control")
 	expectedContentType := flags.String("expect-content-type", "", "require a response media type such as application/json, ignoring valid parameters")
 	expectedBody := flags.String("expect-body", "", "require a literal substring in the first 64 KiB of a GET response")
 	certChainExpiry := flags.Duration("cert-chain-expiry", 0, "fail HTTPS checks when the best verified certificate chain expires within this duration (0 disables)")
@@ -157,6 +158,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	}
 	if contentTypeExpectation != nil {
 		expectedHeaders = append(expectedHeaders, *contentTypeExpectation)
+	}
+	if *expectedNoStore {
+		expectedHeaders = append(expectedHeaders, headerExpectation{name: "Cache-Control", cacheNoStore: true})
 	}
 	absentExpectations, err := parseAbsentHeaderExpectations(absentHeaders, expectedHeaders)
 	if err != nil {
