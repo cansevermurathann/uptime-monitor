@@ -125,6 +125,38 @@ artifact, or build with `docker build -t uptime-monitor .`. See
 [container usage and validation](https://github.com/cansevermurathann/uptime-monitor/blob/main/docs/container.md) for network, mount and
 provenance details.
 
+## Verify native package reproducibility
+
+The CI distribution artifact is rebuilt twice from the same committed revision.
+Both local Git checkouts use different absolute paths (one contains spaces),
+separate cold Go build/module caches and temporary directories. The second
+checkout also has different tracked-file timestamps. The complete Linux TAR.GZ,
+Windows ZIP and `SHA256SUMS` must match each other and the actual downloaded
+distribution artifact byte-for-byte.
+
+From a checkout with committed tracked changes, using Git, Python 3 and the
+documented Go toolchain:
+
+```sh
+python3 -m unittest discover -s scripts -p 'test_reproducible_packages.py' -v
+python3 scripts/check_reproducible_packages.py
+# To also compare a downloaded native artifact:
+python3 scripts/check_reproducible_packages.py --reference /path/to/unpacked-artifact
+```
+
+The verifier clones committed source locally; untracked files are not copied.
+Package rebuilding uses `GOTOOLCHAIN=local`, `GOPROXY=off`, `GOENV=off`, fixed
+distribution target settings and isolated caches. No dependency downloads are
+required for this standard-library project. A mismatch fails CI. Negative
+controls reject changed bytes even with identical sizes/timestamps, truncated
+or appended data, missing/extra entries, directories and symlinks.
+
+This checks native packages on a Linux CI host with Go 1.27.5. It does not claim
+identical output across different compiler versions, every host environment,
+or Docker image archives. The separate checksum and package execution checks
+still validate integrity and behavior. The method follows the
+[Reproducible Builds definition](https://reproducible-builds.org/docs/definition/).
+
 ## Accept selected health statuses
 
 Allow a health endpoint to return either 200 or 204 while rejecting an unexpected
