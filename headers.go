@@ -7,9 +7,10 @@ import (
 )
 
 type headerExpectation struct {
-	name, value string
-	mediaType   bool
-	absent      bool
+	name, value  string
+	mediaType    bool
+	absent       bool
+	cacheNoStore bool
 }
 
 // Validate before any network request; never include supplied values in errors.
@@ -91,6 +92,12 @@ func headersMatch(headers http.Header, expectations []headerExpectation) bool {
 	for _, expected := range expectations {
 		if expected.absent {
 			if responseHeaderPresent(headers, expected.name) {
+				return false
+			}
+			continue
+		}
+		if expected.cacheNoStore {
+			if !cacheControlNoStore(headers) {
 				return false
 			}
 			continue
