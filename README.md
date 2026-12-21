@@ -157,6 +157,19 @@ or Docker image archives. The separate checksum and package execution checks
 still validate integrity and behavior. The method follows the
 [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/).
 
+## Diagnose redirect chains
+
+JSON/text and Prometheus output report how many redirects were followed before
+the final HTTP response. This makes unexpected redirect chains visible while
+keeping intermediate destinations out of reports. For example:
+
+```sh
+./uptime-monitor -max-redirects 3 -json https://example.com/health
+```
+
+A direct response reports `redirect_count: 0`; a failed request omits the
+observation. See the [counting rules and local demo](docs/guide.md#observe-followed-redirects-without-exposing-destinations).
+
 ## Verify health endpoint caching policy
 
 ```sh

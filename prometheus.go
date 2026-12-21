@@ -24,6 +24,12 @@ func writePrometheus(out io.Writer, results []CheckResult, completedAt time.Time
 			return "0"
 		}, false},
 		{"uptime_monitor_http_status_code", "Received HTTP status code, or 0 when no response was accepted.", func(r CheckResult) string { return strconv.Itoa(r.Status) }, false},
+		{"uptime_monitor_redirects_followed", "Number of followed redirects before the final accepted HTTP response; absent when no complete response chain was observed.", func(r CheckResult) string {
+			if r.RedirectCount == nil || *r.RedirectCount < 0 || *r.RedirectCount > maxRedirectsLimit {
+				return ""
+			}
+			return strconv.Itoa(*r.RedirectCount)
+		}, false},
 		{"uptime_monitor_retry_after_seconds", "Server-advised wait from a final 429/503 response; absent when missing, ambiguous or invalid. No automatic retry is performed.", func(r CheckResult) string {
 			if r.RetryAfterSeconds == nil {
 				return ""
