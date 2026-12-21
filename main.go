@@ -21,6 +21,7 @@ import (
 )
 
 type CheckResult struct {
+	RedirectCount     *int       `json:"redirect_count,omitempty"`
 	RetryAfterSeconds *int64     `json:"retry_after_seconds,omitempty"`
 	FailureReasons    []string   `json:"failure_reasons,omitempty"`
 	FirstByteMS       *float64   `json:"first_byte_ms,omitempty"`
@@ -126,7 +127,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		fmt.Fprintln(diagnostics, err)
 		return 2
 	}
-	if *maxRedirects < 0 || *maxRedirects > 10 {
+	if *maxRedirects < 0 || *maxRedirects > maxRedirectsLimit {
 		fmt.Fprintln(diagnostics, "max-redirects must be from 0 to 10")
 		return 2
 	}
@@ -375,6 +376,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if result.HTTPVersion != "" {
 			responseDetails += fmt.Sprintf(" http_version=%q", result.HTTPVersion)
 		}
+		if result.RedirectCount != nil {
+			responseDetails += fmt.Sprintf(" redirect_count=%d", *result.RedirectCount)
+		}
 		if result.RetryAfterSeconds != nil {
 			responseDetails += fmt.Sprintf(" retry_after=%ds", *result.RetryAfterSeconds)
 		}
@@ -537,6 +541,7 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 			result.Error = "request canceled"
 		}
 	} else {
+		result.RedirectCount = observedRedirectCount(response)
 		result.HTTPVersion = observedHTTPVersion(response)
 		result.Status = response.StatusCode
 		result.RetryAfterSeconds = responseRetryAfter(response, time.Now())

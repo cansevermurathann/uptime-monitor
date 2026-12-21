@@ -59,7 +59,7 @@ func TestPrometheusMetricValuesAndUniqueSeries(t *testing.T) {
 		}
 		seen[series] = true
 	}
-	if len(seen) != 21 || strings.Count(text, "# TYPE ") != 15 || strings.Count(text, "# HELP ") != 15 {
+	if len(seen) != 21 || strings.Count(text, "# TYPE ") != 16 || strings.Count(text, "# HELP ") != 16 {
 		t.Fatalf("unexpected metric families: %s", text)
 	}
 }

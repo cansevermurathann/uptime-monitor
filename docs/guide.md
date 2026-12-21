@@ -2568,3 +2568,75 @@ Then run:
 # /ready: UP. /missing: MISMATCH, response_headers. Process exits 1.
 ```
 
+
+## Observe followed redirects without exposing destinations
+
+With `-max-redirects` enabled, a final response may be reached through an
+unexpected chain. The monitor reports the number of **followed** redirect hops:
+
+```sh
+./uptime-monitor -proxy-mode direct -max-redirects 3 -json https://example.com/health
+# Example fields after two followed hops: "status":200,"redirect_count":2
+```
+
+- JSON uses `redirect_count`; terminal output uses `redirect_count=N`.
+- Prometheus output and atomic snapshots use the gauge
+  `uptime_monitor_redirects_followed{target="...",check_index="..."} N`.
+  Labels remain the original redacted target and input ordinal.
+- A final HTTP response without a followed hop reports zero, including a 3xx
+  response whose next hop was blocked by the origin or redirect-budget policy.
+  The unvisited destination is never counted.
+- Request errors (including a timeout after earlier redirects) and cancellation
+  omit the count because there is no accepted final response chain to report.
+  An observed count remains available if reading the final response body later
+  fails. Incomplete internal response fixtures are also omitted.
+- The number describes application-level redirects, not retries, DNS lookups,
+  TCP connections, informational 1xx responses or an uptime percentage.
+- GET, HEAD, HTTP/1 and HTTP/2 use the same definition. The existing same-origin
+  policy and maximum of ten followed hops remain enforced per target.
+  Counts never change pass/fail state or exit codes.
+
+The count is reconstructed from Go's documented
+[`Response.Request` and `Request.Response` links](https://pkg.go.dev/net/http#Request).
+Traversal is bounded; no shared client callback or global counter is mutated.
+Intermediate URLs, Location values and redirected query strings are not copied
+to any output. JUnit remains a service-test verdict report.
+
+### Local redirect-count demo
+
+Start a loopback server in a separate terminal:
+
+```sh
+python - <<'PY'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Health(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/start":
+            self.send_response(302)
+            self.send_header("Location", "/middle")
+        elif self.path == "/middle":
+            self.send_response(307)
+            self.send_header("Location", "/ready")
+        else:
+            self.send_response(204)
+        self.end_headers()
+
+HTTPServer(("127.0.0.1", 8000), Health).serve_forever()
+PY
+```
+
+Then compare an allowed chain with a limited one:
+
+```sh
+./uptime-monitor -proxy-mode direct -max-redirects 2 -json http://127.0.0.1:8000/start
+# UP, status 204, redirect_count 2, exit 0.
+./uptime-monitor -proxy-mode direct -max-redirects 1 -json http://127.0.0.1:8000/start
+# DOWN, status 307, redirect_count 1, exit 1.
+```
+
+Tests cover zero, repeated targets with independent budgets, all five redirect
+status codes, the ten-hop boundary, malformed/cyclic fixture chains, GET/HEAD,
+HTTP/2, cross-origin blocking, timeouts, cancellation, body errors and output
+privacy. The dedicated CI Prometheus job also executes a real CLI against a
+local redirect and validates the resulting metric with pinned `promtool`.
