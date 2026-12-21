@@ -2640,3 +2640,78 @@ status codes, the ten-hop boundary, malformed/cyclic fixture chains, GET/HEAD,
 HTTP/2, cross-origin blocking, timeouts, cancellation, body errors and output
 privacy. The dedicated CI Prometheus job also executes a real CLI against a
 local redirect and validates the resulting metric with pinned `promtool`.
+
+## Observe the server-reported response age
+
+A successful health response can carry cache metadata. JSON now includes
+`response_age_seconds`, terminal output includes `response_age=Ns`, and
+Prometheus output/atomic snapshots include
+`uptime_monitor_response_age_seconds{target="...",check_index="..."} N`
+when the final response contains a valid, unambiguous `Age` field.
+
+```sh
+./uptime-monitor -json https://example.com/health
+# With Age: 120, the result includes "response_age_seconds":120.
+```
+
+The value is the sender's estimate of seconds since generation or validation,
+as described in [RFC 9111 section 5.1](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.1).
+It is an observation, not a freshness assertion or a calculation using Date,
+Expires or Cache-Control. A zero age does not prove that the origin was
+contacted; missing age does not prove that caching was bypassed. Existing
+status/content policies and exit codes remain unchanged, including for 3xx/5xx
+responses. The monitor does not send cache-busting headers, retry or wait.
+
+Parsing rules:
+
+- Accept exactly one field value containing ASCII decimal digits; trim HTTP
+  spaces/tabs at the edges. Zero and leading zeros are valid.
+- Saturate at **2147483648 seconds (2^31)** using bounded arithmetic, following
+  the delta-seconds overflow strategy in RFC 9111 section 1.2.2. Larger values
+  mean at least that much age; the reported number is deliberately capped.
+  All remaining characters are still validated after reaching the cap.
+- Omit missing, empty, signed, fractional, quoted, malformed or comma-merged
+  values. Repeated fields (even identical ones) are omitted conservatively;
+  this is stricter than RFC 9111's first-member advice for ambiguous Age lists.
+- Unknown observations are absent, not fabricated as zero. Raw field values
+  are never printed. Only final response headers count, not intermediate
+  redirects or trailers. Metadata already received remains available after a
+  later body-read failure; request failures and cancellation have no Age.
+- GET/HEAD and HTTP/1/HTTP/2 share the same contract. No new CLI flag or
+  dependency is required. JUnit continues to report service verdicts.
+
+### Local response-age demo
+
+Start a standard-library Python server in another terminal:
+
+```sh
+python - <<'PY'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Health(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(204)
+        if self.path == "/aged":
+            self.send_header("Age", "120")
+        elif self.path == "/unknown":
+            self.send_header("Age", "not-a-number")
+        self.end_headers()
+
+HTTPServer(("127.0.0.1", 8000), Health).serve_forever()
+PY
+```
+
+Then compare a known age and an unknown one:
+
+```sh
+./uptime-monitor -proxy-mode direct -json http://127.0.0.1:8000/aged http://127.0.0.1:8000/unknown
+# Both are UP (exit 0); only /aged has response_age_seconds: 120.
+./uptime-monitor -proxy-mode direct -prometheus http://127.0.0.1:8000/aged
+# uptime_monitor_response_age_seconds{...} 120
+```
+
+Tests cover grammar, zero/leading zeros, large-number saturation, malformed
+suffixes after saturation, duplicate fields, concurrency, output privacy,
+GET/HEAD, HTTP/2, redirect/trailer scope, cancellation and body-read failures.
+The dedicated promtool CI contract executes the actual CLI against valid and
+invalid Age responses and validates its metric exposition independently.

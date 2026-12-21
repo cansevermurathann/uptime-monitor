@@ -157,6 +157,14 @@ or Docker image archives. The separate checksum and package execution checks
 still validate integrity and behavior. The method follows the
 [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/).
 
+## Inspect cache age on health responses
+
+Valid final-response `Age` metadata appears as `response_age_seconds` in JSON,
+`response_age=Ns` in terminal output and a Prometheus gauge. This helps diagnose
+cached health responses without exposing raw header values. Unknown age is
+omitted; the observation does not decide freshness or change service verdicts.
+See the [parsing rules and local demo](docs/guide.md#observe-the-server-reported-response-age).
+
 ## Diagnose redirect chains
 
 JSON/text and Prometheus output report how many redirects were followed before

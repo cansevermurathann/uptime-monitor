@@ -21,28 +21,29 @@ import (
 )
 
 type CheckResult struct {
-	RedirectCount     *int       `json:"redirect_count,omitempty"`
-	RetryAfterSeconds *int64     `json:"retry_after_seconds,omitempty"`
-	FailureReasons    []string   `json:"failure_reasons,omitempty"`
-	FirstByteMS       *float64   `json:"first_byte_ms,omitempty"`
-	CheckIndex        int        `json:"check_index,omitempty"`
-	ConnectionReused  *bool      `json:"connection_reused,omitempty"`
-	HTTPVersion       string     `json:"http_version,omitempty"`
-	URL               string     `json:"url"`
-	State             string     `json:"state"`
-	Status            int        `json:"status"`
-	DurationMS        float64    `json:"duration_ms"`
-	TotalDurationMS   float64    `json:"total_duration_ms"`
-	Error             string     `json:"error,omitempty"`
-	ErrorKind         string     `json:"error_kind,omitempty"`
-	TLSVersion        string     `json:"tls_version,omitempty"`
-	TLSCipherSuite    string     `json:"tls_cipher_suite,omitempty"`
-	TLSKeyExchange    string     `json:"tls_key_exchange,omitempty"`
-	TLSChainExpiresAt *time.Time `json:"tls_chain_expires_at,omitempty"`
-	TLSExpiresAt      *time.Time `json:"tls_expires_at,omitempty"`
-	HeadersMatch      *bool      `json:"headers_match,omitempty"`
-	JSONMatches       *bool      `json:"json_matches,omitempty"`
-	BodyMatches       *bool      `json:"body_matches,omitempty"`
+	ResponseAgeSeconds *int64     `json:"response_age_seconds,omitempty"`
+	RedirectCount      *int       `json:"redirect_count,omitempty"`
+	RetryAfterSeconds  *int64     `json:"retry_after_seconds,omitempty"`
+	FailureReasons     []string   `json:"failure_reasons,omitempty"`
+	FirstByteMS        *float64   `json:"first_byte_ms,omitempty"`
+	CheckIndex         int        `json:"check_index,omitempty"`
+	ConnectionReused   *bool      `json:"connection_reused,omitempty"`
+	HTTPVersion        string     `json:"http_version,omitempty"`
+	URL                string     `json:"url"`
+	State              string     `json:"state"`
+	Status             int        `json:"status"`
+	DurationMS         float64    `json:"duration_ms"`
+	TotalDurationMS    float64    `json:"total_duration_ms"`
+	Error              string     `json:"error,omitempty"`
+	ErrorKind          string     `json:"error_kind,omitempty"`
+	TLSVersion         string     `json:"tls_version,omitempty"`
+	TLSCipherSuite     string     `json:"tls_cipher_suite,omitempty"`
+	TLSKeyExchange     string     `json:"tls_key_exchange,omitempty"`
+	TLSChainExpiresAt  *time.Time `json:"tls_chain_expires_at,omitempty"`
+	TLSExpiresAt       *time.Time `json:"tls_expires_at,omitempty"`
+	HeadersMatch       *bool      `json:"headers_match,omitempty"`
+	JSONMatches        *bool      `json:"json_matches,omitempty"`
+	BodyMatches        *bool      `json:"body_matches,omitempty"`
 }
 
 func run(args []string, out, diagnostics io.Writer) int {
@@ -376,6 +377,9 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		if result.HTTPVersion != "" {
 			responseDetails += fmt.Sprintf(" http_version=%q", result.HTTPVersion)
 		}
+		if result.ResponseAgeSeconds != nil {
+			responseDetails += fmt.Sprintf(" response_age=%ds", *result.ResponseAgeSeconds)
+		}
 		if result.RedirectCount != nil {
 			responseDetails += fmt.Sprintf(" redirect_count=%d", *result.RedirectCount)
 		}
@@ -541,6 +545,7 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 			result.Error = "request canceled"
 		}
 	} else {
+		result.ResponseAgeSeconds = responseAge(response)
 		result.RedirectCount = observedRedirectCount(response)
 		result.HTTPVersion = observedHTTPVersion(response)
 		result.Status = response.StatusCode
