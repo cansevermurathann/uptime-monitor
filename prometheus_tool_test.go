@@ -76,6 +76,12 @@ func TestPrometheusExpositionWithPromtool(t *testing.T) {
 			w.Header().Add("Set-Cookie", "private-cookie=1")
 			w.Header().Add("Set-Cookie", "")
 			w.WriteHeader(204)
+		case "/aged":
+			w.Header().Set("Age", "120")
+			w.WriteHeader(204)
+		case "/invalid-age":
+			w.Header().Set("Age", "private-age-marker")
+			w.WriteHeader(204)
 		case "/json":
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"status":"unhealthy"}`)
@@ -103,6 +109,8 @@ func TestPrometheusExpositionWithPromtool(t *testing.T) {
 		{name: "HTTP failure", targets: []string{server.URL + "/fail"}, code: 1, required: []string{`state="DOWN"`, `reason="status"} 1`, `uptime_monitor_retry_after_seconds{target="` + server.URL + `/fail",check_index="1"} 12`}},
 		{name: "HTTP2 forbidden response header", args: []string{"-ca-file", caPath, "-expect-header-absent", "set-cookie"}, targets: []string{secure.URL + "/cookie"}, code: 1, required: []string{`version="HTTP/2.0"`, `state="MISMATCH"`, `reason="response_headers"} 1`}},
 		{name: "explicit status set rejects other 2xx", args: []string{"-expect-status", "200,204"}, targets: []string{server.URL + "/json", server.URL + "/ok", server.URL + "/created"}, code: 1, required: []string{`check_index="1",state="UP"} 1`, `check_index="2",state="UP"} 1`, `check_index="3",state="DOWN"} 1`, `check_index="3",reason="status"} 1`}},
+		{name: "observed response age", targets: []string{server.URL + "/aged"}, required: []string{`state="UP"`, `uptime_monitor_response_age_seconds{target="` + server.URL + `/aged",check_index="1"} 120`}},
+		{name: "invalid response age stays unknown", targets: []string{server.URL + "/invalid-age"}, required: []string{`state="UP"`}, absent: []string{"\nuptime_monitor_response_age_seconds{"}},
 		{name: "JSON mismatch", args: []string{"-expect-json", `{"pointer":"/status","value":"healthy"}`}, targets: []string{server.URL + "/json"}, code: 1, required: []string{`state="MISMATCH"`, `reason="json"} 1`}},
 		{name: "latency failure", args: []string{"-max-latency", "1ns"}, targets: []string{server.URL + "/ok"}, code: 1, required: []string{`state="SLOW"`, `reason="response_header_latency"} 1`}},
 		{name: "same-origin redirect", args: []string{"-max-redirects", "1"}, targets: []string{server.URL + "/redirect"}, required: []string{`state="UP"`, `uptime_monitor_first_response_byte_duration_seconds{`, `uptime_monitor_redirects_followed{target="` + server.URL + `/redirect",check_index="1"} 1`}},
