@@ -44,6 +44,14 @@ jobs:
         shell: bash
         run: python scripts/test_junit.py --binary "./uptime-monitor$(go env GOEXE)"
 
+      - name: Test the independent HTTP output gate
+        shell: bash
+        run: python -m unittest discover -s scripts -p 'test_http_contract_gate.py' -v
+
+      - name: Exercise the compiled HTTP CLI contract
+        shell: bash
+        run: python scripts/check_http_contract.py --binary "./uptime-monitor$(go env GOEXE)"
+
       - name: Run the Windows executable
         if: runner.os == 'Windows'
         shell: pwsh
@@ -179,6 +187,13 @@ jobs:
           unzip -q uptime-monitor_windows_amd64.zip -d "$RUNNER_TEMP/unpacked-windows"
           "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" -version
           "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" -help
+      - name: Exercise the extracted Linux executable without rebuilding
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          python3 scripts/check_http_contract.py \
+            --binary "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" \
+            --expected-revision "$EXPECTED_REVISION"
       - name: Scan both packaged binaries
         run: |
           GOBIN="$RUNNER_TEMP/security-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0

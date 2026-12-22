@@ -125,6 +125,19 @@ artifact, or build with `docker build -t uptime-monitor .`. See
 [container usage and validation](https://github.com/cansevermurathann/uptime-monitor/blob/main/docs/container.md) for network, mount and
 provenance details.
 
+## Check the executable you actually deliver
+
+An independent Python standard-library harness exercises an existing binary
+against loopback HTTP fixtures: GET/HEAD, zero/unknown Age, followed redirects,
+no-store policy failures, private values and exit codes. It validates JSON/text,
+selected Prometheus samples, atomic snapshot output and JUnit reports.
+
+CI runs this contract on each compiled Linux/Windows matrix binary and again
+on the **extracted native packages**. The downloaded Windows test does not
+rebuild; both package checks verify the expected clean commit before service
+requests. Seven negative-control tests check that the validator rejects altered
+output. See [commands and scope](docs/guide.md#verify-a-delivered-executable-without-rebuilding).
+
 ## Verify native package reproducibility
 
 The CI distribution artifact is rebuilt twice from the same committed revision.

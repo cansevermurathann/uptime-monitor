@@ -1,0 +1,271 @@
+"""Check an existing Uptime Monitor executable using only loopback HTTP.
+
+No Go build, external service or third-party Python dependency is used.
+"""
+import argparse
+from dataclasses import dataclass
+import http.server
+import json
+import math
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import tempfile
+import threading
+from urllib.parse import parse_qs, urlsplit
+import xml.etree.ElementTree as ET
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+@dataclass(frozen=True)
+class Case:
+    target: str
+    display: str
+    state: str
+    status: int
+    age: int | None
+    redirects: int
+    headers: bool
+
+    @property
+    def reasons(self):
+        return ["response_headers"] if not self.headers else ["status"] if self.status == 503 else []
+
+
+def cases_for(base):
+    def health(name, state="UP", status=204, age=None, headers=True):
+        return Case(base + "/health?case=" + name + "&private-query", base + "/health",
+                    state, status, age, 0, headers)
+    return [
+        health("zero", age=0),
+        health("unknown"),
+        health("bad-policy", state="MISMATCH", age=120, headers=False),
+        health("duplicate"),
+        Case(base + "/start?private-original", base + "/start", "UP", 204, 42, 2, True),
+        health("down", state="DOWN", status=503, age=7),
+        health("missing"),
+    ]
+
+
+def private_free(data):
+    require(b"private-" not in data, "private fixture marker leaked into output")
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def decode_json(data):
+    return json.loads(data, object_pairs_hook=unique_object)
+
+
+def validate_json(data, cases):
+    private_free(data)
+    lines = data.splitlines()
+    require(len(lines) == len(cases), "JSON record count differs from target count")
+    for index, (line, case) in enumerate(zip(lines, cases), 1):
+        result = decode_json(line)
+        require(isinstance(result, dict), "JSON result is not an object")
+        for key, wanted in [("check_index", index), ("status", case.status),
+                            ("redirect_count", case.redirects)]:
+            require(type(result.get(key)) is int and result[key] == wanted, "wrong integer field: " + key)
+        require(result.get("url") == case.display and result.get("state") == case.state,
+                "wrong result identity or state")
+        require(type(result.get("headers_match")) is bool and result["headers_match"] == case.headers,
+                "wrong header verdict")
+        if case.age is None:
+            require("response_age_seconds" not in result, "unknown age was serialized")
+        else:
+            require(type(result.get("response_age_seconds")) is int
+                    and result["response_age_seconds"] == case.age, "known age was lost or changed")
+        require(result.get("failure_reasons", []) == case.reasons, "wrong failure reasons")
+        for key in ["duration_ms", "total_duration_ms"]:
+            value = result.get(key)
+            require(type(value) in (int, float) and math.isfinite(value) and value >= 0,
+                    "invalid duration field")
+
+
+def validate_text(data, cases):
+    private_free(data)
+    lines = data.decode("utf-8").splitlines()
+    require(len(lines) == len(cases), "text result count differs from target count")
+    for index, (line, case) in enumerate(zip(lines, cases), 1):
+        tokens = shlex.split(line)
+        require(tokens[0] == case.state, "wrong text state")
+        fields = {}
+        for token in tokens[1:]:
+            key, separator, value = token.partition("=")
+            require(separator and key not in fields, "invalid or repeated text field")
+            fields[key] = value
+        for key, wanted in [("status", str(case.status)), ("check_index", str(index)),
+                            ("redirect_count", str(case.redirects)), ("url", case.display)]:
+            require(fields.get(key) == wanted, "wrong text field: " + key)
+        require(fields.get("failure_reasons", "") == ",".join(case.reasons), "wrong text reasons")
+        if case.age is None:
+            require("response_age" not in fields, "text invented age")
+        else:
+            require(fields.get("response_age") == str(case.age) + "s", "wrong text age")
+
+
+def validate_metrics(data, cases):
+    private_free(data)
+    lines = data.decode("utf-8").splitlines()
+    for name, wanted in [
+        ("uptime_monitor_response_age_seconds", [
+            (i, c, c.age) for i, c in enumerate(cases, 1) if c.age is not None]),
+        ("uptime_monitor_redirects_followed", [
+            (i, c, c.redirects) for i, c in enumerate(cases, 1)]),
+        ("uptime_monitor_http_status_code", [
+            (i, c, c.status) for i, c in enumerate(cases, 1)]),
+    ]:
+        actual = [line for line in lines if line.startswith(name + "{")]
+        expected = [name + '{target="' + c.display + '",check_index="' + str(i) + '"} ' + str(value)
+                    for i, c, value in wanted]
+        require(actual == expected, "wrong indexed metric family: " + name)
+    # This is a focused sample check. CI's separate promtool job validates the
+    # complete exposition grammar; do not claim to replace its parser/linter.
+    for i, case in enumerate(cases, 1):
+        sample = ('uptime_monitor_target_state{target="' + case.display + '",check_index="'
+                  + str(i) + '",state="' + case.state + '"} 1')
+        require(sample in lines, "wrong metric state")
+
+
+def validate_junit(data, cases):
+    private_free(data)
+    report = ET.fromstring(data)
+    require(report.tag == "testsuites", "wrong JUnit root")
+    suite = report.find("testsuite")
+    require(suite is not None and suite.get("tests") == str(len(cases))
+            and suite.get("failures") == "2", "wrong JUnit totals")
+    entries = suite.findall("testcase")
+    require(len(entries) == len(cases), "wrong JUnit case count")
+    for i, (entry, case) in enumerate(zip(entries, cases), 1):
+        require(entry.get("name") == "check " + str(i) + ": " + case.display,
+                "wrong JUnit identity")
+        failure = entry.find("failure")
+        require((failure is not None) == (case.state != "UP"), "wrong JUnit verdict")
+        if failure is not None:
+            require(failure.get("type") == case.state and
+                    "failure_reasons=" + ",".join(case.reasons) in (failure.text or ""),
+                    "wrong JUnit failure detail")
+
+
+def check_binary(binary, expected_revision=None):
+    binary = str(Path(binary).resolve(strict=True))
+    require(Path(binary).is_file(), "binary is not a file")
+
+    def invoke(arguments):
+        return subprocess.run([binary, *arguments], capture_output=True, timeout=20, check=False)
+
+    if expected_revision is not None:
+        require(re.fullmatch(r"[0-9a-f]{40}", expected_revision), "invalid expected revision")
+        version = invoke(["-version"])
+        require(version.returncode == 0, "binary version command failed")
+        info = decode_json(version.stdout)
+        require(info.get("name") == "uptime-monitor" and info.get("revision") == expected_revision
+                and info.get("modified") is False, "binary provenance differs from expected clean commit")
+
+    calls = []
+    lock = threading.Lock()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_GET(self):
+            with lock:
+                calls.append(self.command)
+            path = urlsplit(self.path)
+            case = parse_qs(path.query).get("case", [""])[0]
+            if path.path in ("/start", "/middle"):
+                self.send_response(302 if path.path == "/start" else 307)
+                self.send_header("Location", "/middle?private-redirect" if path.path == "/start" else "/final")
+                self.send_header("Age", "999")
+                self.end_headers()
+                return
+            self.send_response(503 if case == "down" else 204)
+            self.send_header("Cache-Control", 'extension="no-store"' if case == "bad-policy" else "No-StOrE, private")
+            if path.path == "/final":
+                self.send_header("Age", "42")
+            elif case == "zero":
+                self.send_header("Age", "0")
+            elif case == "unknown":
+                self.send_header("Age", "private-age-marker")
+            elif case == "duplicate":
+                self.send_header("Age", "12")
+                self.send_header("Age", "12")
+            elif case == "bad-policy":
+                self.send_header("Age", "120")
+            elif case == "down":
+                self.send_header("Age", "7")
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    cases = cases_for("http://127.0.0.1:" + str(server.server_port))
+    targets = [case.target for case in cases]
+    common = ["-proxy-mode", "direct", "-timeout", "2s", "-deadline", "5s",
+              "-concurrency", "3", "-max-redirects", "2", "-expect-no-store"]
+    try:
+        with tempfile.TemporaryDirectory(prefix="uptime contract ") as temp:
+            for method in ("GET", "HEAD"):
+                for mode in ("json", "text", "prometheus", "snapshot", "junit"):
+                    path = Path(temp) / (method + ".prom")
+                    flags = ["-prometheus-file", str(path)] if mode == "snapshot" else ([] if mode == "text" else ["-" + mode])
+                    before = len(calls)
+                    result = invoke([*common, "-method", method, *flags, *targets])
+                    require(result.returncode == 1, "mixed unhealthy batch must exit 1")
+                    private_free(result.stderr)
+                    require(calls[before:] == [method] * 9, "wrong request count or redirected method")
+                    data = result.stdout
+                    if mode == "snapshot":
+                        require(data == b"", "snapshot mixed output onto stdout")
+                        data = path.read_bytes()
+                    validators = {"json": validate_json, "text": validate_text,
+                                  "prometheus": validate_metrics, "snapshot": validate_metrics,
+                                  "junit": validate_junit}
+                    validators[mode](data, cases)
+                    print("HTTP executable contract passed:", method, mode)
+
+            before = len(calls)
+            snapshot = Path(temp) / "preserved.prom"
+            snapshot.write_bytes(b"previous snapshot")
+            result = invoke([*common, "-validate-config", "-prometheus-file", str(snapshot), *targets])
+            require(result.returncode == 0 and decode_json(result.stdout) == {
+                "valid": True, "target_count": len(cases)}, "configuration report changed")
+            require(snapshot.read_bytes() == b"previous snapshot", "validation changed a snapshot")
+            result = invoke([*common, "-json", "-expect-header-absent", "Cache-Control", *targets])
+            require(result.returncode == 2 and result.stdout == b"", "contradictory policy was accepted")
+            require(len(calls) == before, "configuration validation contacted a service")
+            private_free(result.stderr)
+        print("HTTP executable contract passed: zero/unknown age, redirects, no-store, privacy and exits")
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", required=True)
+    parser.add_argument("--expected-revision")
+    args = parser.parse_args()
+    check_binary(args.binary, args.expected_revision)
+
+
+if __name__ == "__main__":
+    main()
