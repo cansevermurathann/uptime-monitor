@@ -2715,3 +2715,55 @@ suffixes after saturation, duplicate fields, concurrency, output privacy,
 GET/HEAD, HTTP/2, redirect/trailer scope, cancellation and body-read failures.
 The dedicated promtool CI contract executes the actual CLI against valid and
 invalid Age responses and validates its metric exposition independently.
+
+## Verify a delivered executable without rebuilding
+
+A separate Python harness executes the selected existing CLI directly, using
+an argument list and subprocess deadlines. It never invokes Go or substitutes
+a newly built binary. Its seven loopback fixtures check:
+
+- Zero, absent, invalid and repeated Age values; unknown age stays omitted.
+- A two-hop chain whose final Age differs from the intermediate response.
+- A no-store directive versus misleading quoted text containing that word.
+- A service failure with valid metadata, with the expected state and exit 1.
+- Duplicate redacted targets with stable per-input identities.
+- GET and HEAD across JSON, text, Prometheus, snapshot and JUnit outputs.
+- Configuration validation and conflicting policies without service requests or
+  overwriting the previous snapshot.
+
+The test also counts requests to catch extra retries and verifies that query,
+header and redirect fixture markers never appear in results or diagnostics.
+It checks selected Prometheus samples; the separate pinned promtool CI job
+continues to validate complete exposition syntax. It does not emulate every
+HTTP server or claim full protocol coverage; the existing Go HTTP/TLS, fuzz,
+race and policy suites remain complementary.
+
+From a repository checkout with **Python 3.10+**, select the actual extracted
+executable (no Go installation is needed for these commands):
+
+```sh
+python3 -m unittest discover -s scripts -p 'test_http_contract_gate.py' -v
+python3 scripts/check_http_contract.py --binary /path/to/unpacked/uptime-monitor/uptime-monitor
+# Also verify provenance against a chosen 40-character commit SHA:
+python3 scripts/check_http_contract.py --binary /path/to/uptime-monitor --expected-revision COMMIT_SHA
+```
+
+On Windows, use `python` and the extracted `uptime-monitor.exe` path. The existing
+`scripts/Test-WindowsPackage.ps1` validator now requires Python 3.10+ in PATH as
+well as PowerShell. It verifies archive checksums and Windows build provenance,
+then calls the harness on that exact extracted executable before removing its
+temporary directory. Python is only a validation dependency; the CLI remains
+a standalone executable.
+
+CI exercises the harness on Go 1.26.12/1.27.5 Linux and Windows builds, on the
+checksummed Linux package before upload, and on the downloaded checksummed
+Windows artifact. No test service is reachable beyond loopback. A failed
+scenario, missing field, unexpected request or wrong exit fails CI. Seven
+negative-control tests reject missing zero ages, null unknown ages, boolean
+integers, wrong counts/order/verdicts, nonfinite timings, duplicate JSON keys,
+mixed output, leaked markers and missing metric samples. Checks use explicit
+exceptions so Python's optimization mode cannot disable them.
+
+Implementation references: Python's
+[`subprocess.run`](https://docs.python.org/3/library/subprocess.html#subprocess.run)
+and [threaded loopback server](https://docs.python.org/3/library/http.server.html#http.server.ThreadingHTTPServer).

@@ -52,6 +52,10 @@ try {
     if ($LASTEXITCODE -ne 2 -or ($invalidOutput -join "`n") -notmatch 'expect-content-type requires') {
         throw 'Packaged CLI did not reject an invalid media-type expectation with exit code 2'
     }
+    # Exercise the extracted executable itself; the harness never invokes Go.
+    # Python 3.10+ is a validation dependency, not a CLI runtime dependency.
+    & python (Join-Path $PSScriptRoot 'check_http_contract.py') --binary $executable --expected-revision $ExpectedRevision
+    if ($LASTEXITCODE -ne 0) { throw 'Downloaded Windows HTTP executable contract failed' }
     # The expected failure was handled; leave a successful native status for CI.
     $global:LASTEXITCODE = 0
     Write-Output ('Verified downloaded Windows package: ' + ($versionText -join "`n"))
