@@ -52,6 +52,628 @@ jobs:
         shell: bash
         run: python scripts/check_http_contract.py --binary "./uptime-monitor$(go env GOEXE)"
 
+      - name: Measure result serializer allocations
+        if: matrix.os == 'ubuntu-latest' && matrix.go == '1.27.5'
+        run: go test -run '^        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $helpText = & .\uptime-monitor.exe -help 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            throw "CLI help failed with exit code $LASTEXITCODE"
+          }
+          if (($helpText -join "`n") -notmatch '-file') {
+            throw "CLI help did not expose the target-list option"
+          }
+
+  monitoring-rules:
+    name: Prometheus rules and CLI metrics
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          check-latest: true
+          cache: false
+      - name: Install pinned promtool
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/prometheus.tar.gz"
+          curl --fail --location --retry 3 --max-time 120 \
+            https://github.com/prometheus/prometheus/releases/download/v3.16.0/prometheus-3.16.0.linux-amd64.tar.gz \
+            --output "$archive"
+          echo "68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/promtool"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/promtool" --strip-components=1 \
+            prometheus-3.16.0.linux-amd64/promtool
+          echo "$RUNNER_TEMP/promtool" >> "$GITHUB_PATH"
+      - name: Validate config and test alert behavior
+        run: |
+          promtool check config monitoring/prometheus.yml
+          promtool check rules monitoring/alerts.yml
+          promtool test rules monitoring/alerts.test.yml
+
+      - name: Validate real CLI exposition with Prometheus
+        env:
+          UPTIME_REQUIRE_PROMTOOL: '1'
+        run: go test -count=1 -timeout 60s -run '^TestPrometheusExpositionWithPromtool$' -v .
+
+  fuzz:
+    name: Bounded parser fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          check-latest: true
+          cache: false
+      - name: Mutate JSON, target-authority, request-header and status inputs
+        id: fuzz
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in FuzzJSONAssertions FuzzStrictJSONSurrogatePairs FuzzStrictJSONStringRoundTrip FuzzTargetAuthority FuzzTargetPortRange FuzzRequestHeaders FuzzStatusExpectation; do
+            echo "Fuzz target: $target"
+            go test -run '^$' -fuzz "^${target}$" -fuzztime 10s \
+              -fuzzminimizetime 10s -parallel 2 -timeout 2m .
+          done
+      - name: Preserve failing corpus
+        if: failure() && steps.fuzz.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: testdata/fuzz/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  vulnerability-check:
+    name: Source and binary vulnerabilities on Go ${{ matrix.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.26.12', '1.27.5']
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ matrix.go }}
+          check-latest: true
+          cache: false
+      - name: Show selected compiler and install pinned scanner
+        run: |
+          go version
+          GOBIN="$RUNNER_TEMP/security-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - name: Check reachable source vulnerabilities
+        run: '"$RUNNER_TEMP/security-tools/govulncheck" -show verbose ./...'
+      - name: Build the binary and show its compiler provenance
+        run: |
+          go build -o uptime-monitor .
+          ./uptime-monitor -version
+      - name: Check the compiled binary
+        run: '"$RUNNER_TEMP/security-tools/govulncheck" -mode binary -show verbose ./uptime-monitor'
+
+  distribution:
+    name: Portable CLI archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          check-latest: true
+          cache: false
+      - name: Build Linux and Windows archives
+        run: go run ./cmd/dist -out "$RUNNER_TEMP/uptime-dist"
+      - name: Verify checksums and run the packaged Linux CLI
+        run: |
+          cd "$RUNNER_TEMP/uptime-dist"
+          sha256sum --check SHA256SUMS
+          mkdir "$RUNNER_TEMP/unpacked-linux" "$RUNNER_TEMP/unpacked-windows"
+          tar -xzf uptime-monitor_linux_amd64.tar.gz -C "$RUNNER_TEMP/unpacked-linux"
+          unzip -q uptime-monitor_windows_amd64.zip -d "$RUNNER_TEMP/unpacked-windows"
+          "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" -version
+          "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" -help
+      - name: Exercise the extracted Linux executable without rebuilding
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          python3 scripts/check_http_contract.py \
+            --binary "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" \
+            --expected-revision "$EXPECTED_REVISION"
+      - name: Scan both packaged binaries
+        run: |
+          GOBIN="$RUNNER_TEMP/security-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$RUNNER_TEMP/security-tools/govulncheck" -mode binary "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor"
+          "$RUNNER_TEMP/security-tools/govulncheck" -mode binary "$RUNNER_TEMP/unpacked-windows/uptime-monitor/uptime-monitor.exe"
+      - name: Upload verified archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: uptime-monitor-${{ github.sha }}
+          path: ${{ runner.temp }}/uptime-dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  reproducibility:
+    name: Rebuild native packages from isolated checkouts
+    needs: distribution
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          check-latest: true
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: uptime-monitor-${{ github.sha }}
+          path: ${{ runner.temp }}/reproducibility-reference
+      - name: Test the byte-comparison gate with negative controls
+        run: python3 -m unittest discover -s scripts -p 'test_reproducible_packages.py' -v
+      - name: Rebuild twice and compare against the published native packages
+        run: python3 scripts/check_reproducible_packages.py --reference "$RUNNER_TEMP/reproducibility-reference"
+
+  windows-package:
+    name: Run downloaded Windows package
+    needs: distribution
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: uptime-monitor-${{ github.sha }}
+          path: ${{ runner.temp }}/downloaded-uptime
+      - name: Reject a corrupted ZIP before running it
+        shell: pwsh
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $original = Join-Path $env:RUNNER_TEMP 'downloaded-uptime'
+          $tampered = Join-Path $env:RUNNER_TEMP ('tampered-uptime-' + [guid]::NewGuid().ToString('N'))
+          try {
+            New-Item -ItemType Directory -Path $tampered | Out-Null
+            Copy-Item -Path (Join-Path $original '*') -Destination $tampered
+            [System.IO.File]::AppendAllText((Join-Path $tampered 'uptime-monitor_windows_amd64.zip'), 'tampered')
+            $rejected = $false
+            try {
+              & .\scripts\Test-WindowsPackage.ps1 -ArtifactDirectory $tampered -ExpectedRevision $env:EXPECTED_REVISION
+            }
+            catch {
+              if ($_.Exception.Message -notlike 'SHA256 mismatch:*') { throw }
+              $rejected = $true
+            }
+            if (-not $rejected) { throw 'Corrupted archive was accepted' }
+          }
+          finally {
+            if (Test-Path -LiteralPath $tampered) { Remove-Item -LiteralPath $tampered -Recurse -Force }
+          }
+      - name: Verify and execute the downloaded Windows binary
+        shell: pwsh
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          & .\scripts\Test-WindowsPackage.ps1 -ArtifactDirectory (Join-Path $env:RUNNER_TEMP 'downloaded-uptime') -ExpectedRevision $env:EXPECTED_REVISION
+
+  container:
+    name: Build and exercise non-root container
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          check-latest: true
+          cache: false
+      - name: Test the pre-load checksum gate
+        run: python3 -m unittest discover -s scripts -p 'test_container_artifact.py' -v
+      - name: Build image and check its actual executable
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          python3 scripts/test_container.py --revision "$EXPECTED_REVISION" \
+            --image "uptime-monitor:$EXPECTED_REVISION" --binary-out "$RUNNER_TEMP/container-uptime-monitor"
+      - name: Scan the executable extracted from the image
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/container-security-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$RUNNER_TEMP/container-security-tools/govulncheck" -mode=binary "$RUNNER_TEMP/container-uptime-monitor"
+      - name: Package the tested image with its checksum
+        shell: bash
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/container-dist"
+          docker save "uptime-monitor:$EXPECTED_REVISION" | gzip -n > "$RUNNER_TEMP/container-dist/uptime-monitor_linux_amd64_docker.tar.gz"
+          cd "$RUNNER_TEMP/container-dist"
+          sha256sum uptime-monitor_linux_amd64_docker.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: uptime-monitor-container-${{ github.sha }}
+          path: ${{ runner.temp }}/container-dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  downloaded-container:
+    name: Run downloaded container without rebuilding
+    needs: container
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: uptime-monitor-container-${{ github.sha }}
+          path: ${{ runner.temp }}/downloaded-container
+      - name: Reject a corrupted downloaded archive before loading
+        env:
+          ARTIFACT_DIRECTORY: ${{ runner.temp }}/downloaded-container
+        run: |
+          python3 - <<'PYCODE'
+          import os, pathlib, shutil, tempfile
+          from scripts.container_artifact import ARCHIVE_NAME, verify_archive
+          with tempfile.TemporaryDirectory() as temp:
+              folder = pathlib.Path(temp)
+              for source in pathlib.Path(os.environ["ARTIFACT_DIRECTORY"]).iterdir():
+                  shutil.copyfile(source, folder / source.name)
+              with (folder / ARCHIVE_NAME).open("ab") as stream:
+                  stream.write(b"tampered")
+              try:
+                  verify_archive(folder)
+              except ValueError as error:
+                  if "SHA256 mismatch" not in str(error):
+                      raise
+                  print("Corrupted downloaded image rejected before Docker load")
+              else:
+                  raise RuntimeError("corrupted image was accepted")
+          PYCODE
+      - name: Load and exercise the actual downloaded image
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          mv Dockerfile "$RUNNER_TEMP/Dockerfile.must-not-build"
+          python3 scripts/test_container.py --revision "$EXPECTED_REVISION" \
+            --image "uptime-monitor:$EXPECTED_REVISION" \
+            --artifact-directory "$RUNNER_TEMP/downloaded-container"
+ -bench '^BenchmarkResultOutput        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $helpText = & .\uptime-monitor.exe -help 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            throw "CLI help failed with exit code $LASTEXITCODE"
+          }
+          if (($helpText -join "`n") -notmatch '-file') {
+            throw "CLI help did not expose the target-list option"
+          }
+
+  monitoring-rules:
+    name: Prometheus rules and CLI metrics
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          check-latest: true
+          cache: false
+      - name: Install pinned promtool
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/prometheus.tar.gz"
+          curl --fail --location --retry 3 --max-time 120 \
+            https://github.com/prometheus/prometheus/releases/download/v3.16.0/prometheus-3.16.0.linux-amd64.tar.gz \
+            --output "$archive"
+          echo "68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/promtool"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/promtool" --strip-components=1 \
+            prometheus-3.16.0.linux-amd64/promtool
+          echo "$RUNNER_TEMP/promtool" >> "$GITHUB_PATH"
+      - name: Validate config and test alert behavior
+        run: |
+          promtool check config monitoring/prometheus.yml
+          promtool check rules monitoring/alerts.yml
+          promtool test rules monitoring/alerts.test.yml
+
+      - name: Validate real CLI exposition with Prometheus
+        env:
+          UPTIME_REQUIRE_PROMTOOL: '1'
+        run: go test -count=1 -timeout 60s -run '^TestPrometheusExpositionWithPromtool$' -v .
+
+  fuzz:
+    name: Bounded parser fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          check-latest: true
+          cache: false
+      - name: Mutate JSON, target-authority, request-header and status inputs
+        id: fuzz
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in FuzzJSONAssertions FuzzStrictJSONSurrogatePairs FuzzStrictJSONStringRoundTrip FuzzTargetAuthority FuzzTargetPortRange FuzzRequestHeaders FuzzStatusExpectation; do
+            echo "Fuzz target: $target"
+            go test -run '^$' -fuzz "^${target}$" -fuzztime 10s \
+              -fuzzminimizetime 10s -parallel 2 -timeout 2m .
+          done
+      - name: Preserve failing corpus
+        if: failure() && steps.fuzz.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: testdata/fuzz/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  vulnerability-check:
+    name: Source and binary vulnerabilities on Go ${{ matrix.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.26.12', '1.27.5']
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ matrix.go }}
+          check-latest: true
+          cache: false
+      - name: Show selected compiler and install pinned scanner
+        run: |
+          go version
+          GOBIN="$RUNNER_TEMP/security-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - name: Check reachable source vulnerabilities
+        run: '"$RUNNER_TEMP/security-tools/govulncheck" -show verbose ./...'
+      - name: Build the binary and show its compiler provenance
+        run: |
+          go build -o uptime-monitor .
+          ./uptime-monitor -version
+      - name: Check the compiled binary
+        run: '"$RUNNER_TEMP/security-tools/govulncheck" -mode binary -show verbose ./uptime-monitor'
+
+  distribution:
+    name: Portable CLI archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          check-latest: true
+          cache: false
+      - name: Build Linux and Windows archives
+        run: go run ./cmd/dist -out "$RUNNER_TEMP/uptime-dist"
+      - name: Verify checksums and run the packaged Linux CLI
+        run: |
+          cd "$RUNNER_TEMP/uptime-dist"
+          sha256sum --check SHA256SUMS
+          mkdir "$RUNNER_TEMP/unpacked-linux" "$RUNNER_TEMP/unpacked-windows"
+          tar -xzf uptime-monitor_linux_amd64.tar.gz -C "$RUNNER_TEMP/unpacked-linux"
+          unzip -q uptime-monitor_windows_amd64.zip -d "$RUNNER_TEMP/unpacked-windows"
+          "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" -version
+          "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" -help
+      - name: Exercise the extracted Linux executable without rebuilding
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          python3 scripts/check_http_contract.py \
+            --binary "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" \
+            --expected-revision "$EXPECTED_REVISION"
+      - name: Scan both packaged binaries
+        run: |
+          GOBIN="$RUNNER_TEMP/security-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$RUNNER_TEMP/security-tools/govulncheck" -mode binary "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor"
+          "$RUNNER_TEMP/security-tools/govulncheck" -mode binary "$RUNNER_TEMP/unpacked-windows/uptime-monitor/uptime-monitor.exe"
+      - name: Upload verified archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: uptime-monitor-${{ github.sha }}
+          path: ${{ runner.temp }}/uptime-dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  reproducibility:
+    name: Rebuild native packages from isolated checkouts
+    needs: distribution
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          check-latest: true
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: uptime-monitor-${{ github.sha }}
+          path: ${{ runner.temp }}/reproducibility-reference
+      - name: Test the byte-comparison gate with negative controls
+        run: python3 -m unittest discover -s scripts -p 'test_reproducible_packages.py' -v
+      - name: Rebuild twice and compare against the published native packages
+        run: python3 scripts/check_reproducible_packages.py --reference "$RUNNER_TEMP/reproducibility-reference"
+
+  windows-package:
+    name: Run downloaded Windows package
+    needs: distribution
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: uptime-monitor-${{ github.sha }}
+          path: ${{ runner.temp }}/downloaded-uptime
+      - name: Reject a corrupted ZIP before running it
+        shell: pwsh
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $original = Join-Path $env:RUNNER_TEMP 'downloaded-uptime'
+          $tampered = Join-Path $env:RUNNER_TEMP ('tampered-uptime-' + [guid]::NewGuid().ToString('N'))
+          try {
+            New-Item -ItemType Directory -Path $tampered | Out-Null
+            Copy-Item -Path (Join-Path $original '*') -Destination $tampered
+            [System.IO.File]::AppendAllText((Join-Path $tampered 'uptime-monitor_windows_amd64.zip'), 'tampered')
+            $rejected = $false
+            try {
+              & .\scripts\Test-WindowsPackage.ps1 -ArtifactDirectory $tampered -ExpectedRevision $env:EXPECTED_REVISION
+            }
+            catch {
+              if ($_.Exception.Message -notlike 'SHA256 mismatch:*') { throw }
+              $rejected = $true
+            }
+            if (-not $rejected) { throw 'Corrupted archive was accepted' }
+          }
+          finally {
+            if (Test-Path -LiteralPath $tampered) { Remove-Item -LiteralPath $tampered -Recurse -Force }
+          }
+      - name: Verify and execute the downloaded Windows binary
+        shell: pwsh
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          & .\scripts\Test-WindowsPackage.ps1 -ArtifactDirectory (Join-Path $env:RUNNER_TEMP 'downloaded-uptime') -ExpectedRevision $env:EXPECTED_REVISION
+
+  container:
+    name: Build and exercise non-root container
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          check-latest: true
+          cache: false
+      - name: Test the pre-load checksum gate
+        run: python3 -m unittest discover -s scripts -p 'test_container_artifact.py' -v
+      - name: Build image and check its actual executable
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          python3 scripts/test_container.py --revision "$EXPECTED_REVISION" \
+            --image "uptime-monitor:$EXPECTED_REVISION" --binary-out "$RUNNER_TEMP/container-uptime-monitor"
+      - name: Scan the executable extracted from the image
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/container-security-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$RUNNER_TEMP/container-security-tools/govulncheck" -mode=binary "$RUNNER_TEMP/container-uptime-monitor"
+      - name: Package the tested image with its checksum
+        shell: bash
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/container-dist"
+          docker save "uptime-monitor:$EXPECTED_REVISION" | gzip -n > "$RUNNER_TEMP/container-dist/uptime-monitor_linux_amd64_docker.tar.gz"
+          cd "$RUNNER_TEMP/container-dist"
+          sha256sum uptime-monitor_linux_amd64_docker.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: uptime-monitor-container-${{ github.sha }}
+          path: ${{ runner.temp }}/container-dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  downloaded-container:
+    name: Run downloaded container without rebuilding
+    needs: container
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: uptime-monitor-container-${{ github.sha }}
+          path: ${{ runner.temp }}/downloaded-container
+      - name: Reject a corrupted downloaded archive before loading
+        env:
+          ARTIFACT_DIRECTORY: ${{ runner.temp }}/downloaded-container
+        run: |
+          python3 - <<'PYCODE'
+          import os, pathlib, shutil, tempfile
+          from scripts.container_artifact import ARCHIVE_NAME, verify_archive
+          with tempfile.TemporaryDirectory() as temp:
+              folder = pathlib.Path(temp)
+              for source in pathlib.Path(os.environ["ARTIFACT_DIRECTORY"]).iterdir():
+                  shutil.copyfile(source, folder / source.name)
+              with (folder / ARCHIVE_NAME).open("ab") as stream:
+                  stream.write(b"tampered")
+              try:
+                  verify_archive(folder)
+              except ValueError as error:
+                  if "SHA256 mismatch" not in str(error):
+                      raise
+                  print("Corrupted downloaded image rejected before Docker load")
+              else:
+                  raise RuntimeError("corrupted image was accepted")
+          PYCODE
+      - name: Load and exercise the actual downloaded image
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          mv Dockerfile "$RUNNER_TEMP/Dockerfile.must-not-build"
+          python3 scripts/test_container.py --revision "$EXPECTED_REVISION" \
+            --image "uptime-monitor:$EXPECTED_REVISION" \
+            --artifact-directory "$RUNNER_TEMP/downloaded-container"
+ -benchmem -benchtime=1000x .
+
       - name: Run the Windows executable
         if: runner.os == 'Windows'
         shell: pwsh
