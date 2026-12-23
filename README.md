@@ -170,6 +170,64 @@ or Docker image archives. The separate checksum and package execution checks
 still validate integrity and behavior. The method follows the
 [Reproducible Builds definition](https://reproducible-builds.org/docs/definition/).
 
+## Enforce an age budget when your endpoint supplies Age
+
+Use this opt-in policy for endpoints whose contract includes an Age field:
+
+```sh
+./uptime-monitor -max-response-age 30s -json https://example.com/health
+```
+
+A positive `-max-response-age` requires a **known, unambiguous, unsaturated**
+final response Age no greater than the duration. Equality passes. Missing,
+malformed, repeated or saturated values fail conservatively, rather than
+pretending the response is fresh. Direct uncached endpoints commonly omit Age;
+enable this policy only when you intend to require that metadata. The default
+`0` disables the policy and preserves ordinary status/content checks. Negative
+durations are configuration errors (exit 2) before requests or snapshot writes.
+
+Age has whole-second precision. A 1.5s budget accepts Age 1 and rejects Age 2;
+budgets below one second require Age 0. Integer division avoids floating-point
+boundary errors and multiplication overflow. A saturated 2^31 value cannot prove
+an upper bound and always fails, even with a very large configured budget.
+
+The existing Age observation is unchanged. A violation adds the fixed
+`response_age` failure reason and uses the existing `MISMATCH` state (exit 1).
+Status, HTTP-version, response-header, body and JSON failures retain their
+precedence; age policy precedes latency and certificate-expiry states. Multiple
+observed failures are still reported. A request/body-read error reports only
+`request`, without evaluating incomplete policies. Redirects use the final
+response; intermediate Age values and trailers cannot satisfy the requirement.
+
+Text/JSON report the same reason, Prometheus output and snapshots include
+`uptime_monitor_check_failure{...,reason="response_age"} 1`, and JUnit records
+a failed test case. `-validate-config` validates the setting without fetching
+service metadata. No cache-busting headers, retries or extra requests are added.
+
+This checks a sender's estimate from
+[RFC 9111 section 5.1](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.1).
+It does not calculate HTTP cache freshness from Date/Expires/Cache-Control,
+authenticate a cache's claims, or prove that the origin was contacted.
+
+### Local age-budget demo
+
+Use the loopback server from [the response-age demo](docs/guide.md#local-response-age-demo):
+
+```sh
+./uptime-monitor -proxy-mode direct -max-response-age 30s -json http://127.0.0.1:8000/aged
+# Age 120: MISMATCH, failure_reasons ["response_age"], exit 1.
+./uptime-monitor -proxy-mode direct -max-response-age 120s -json http://127.0.0.1:8000/aged
+# Age 120 equals the limit: UP, exit 0.
+./uptime-monitor -proxy-mode direct -max-response-age 30s -json http://127.0.0.1:8000/unknown
+# Invalid Age: MISMATCH; no invented response_age_seconds value, exit 1.
+```
+
+Automated tests cover exact/subsecond boundaries, large integers, disabled
+compatibility, strict unknown metadata, concurrent GET/HEAD checks, all output
+modes, privacy, configuration without side effects, precedence, redirect scope
+and request errors. The actual-CLI promtool contract also verifies age-policy
+failure metrics on HTTP/1 and HTTP/2.
+
 ## Inspect cache age on health responses
 
 Valid final-response `Age` metadata appears as `response_age_seconds` in JSON,
