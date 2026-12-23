@@ -8,6 +8,7 @@ import (
 type checkPolicy struct {
 	expectedHTTPVersion string
 	expectedStatuses    []int
+	maxResponseAge      time.Duration
 	maxLatency          time.Duration
 	maxTotalLatency     time.Duration
 	certExpiry          time.Duration
@@ -18,7 +19,7 @@ type checkPolicy struct {
 // Values never contain expected inputs, server values, or raw errors.
 var failureReasonOrder = [...]string{
 	"request", "status", "http_version", "response_headers", "body", "json",
-	"response_header_latency", "total_latency", "certificate_expiry", "certificate_chain_expiry",
+	"response_age", "response_header_latency", "total_latency", "certificate_expiry", "certificate_chain_expiry",
 }
 
 // apply keeps the original state precedence, while collecting every failed
@@ -49,6 +50,7 @@ func (p checkPolicy) apply(result CheckResult, now time.Time) CheckResult {
 	add(result.HeadersMatch != nil && !*result.HeadersMatch, "response_headers", "MISMATCH")
 	add(result.BodyMatches != nil && !*result.BodyMatches, "body", "MISMATCH")
 	add(result.JSONMatches != nil && !*result.JSONMatches, "json", "MISMATCH")
+	add(!responseAgeWithinBudget(result.ResponseAgeSeconds, p.maxResponseAge), "response_age", "MISMATCH")
 	add(p.maxLatency > 0 && result.DurationMS > float64(p.maxLatency)/float64(time.Millisecond), "response_header_latency", "SLOW")
 	add(p.maxTotalLatency > 0 && result.TotalDurationMS > float64(p.maxTotalLatency)/float64(time.Millisecond), "total_latency", "SLOW")
 	add(p.certExpiry > 0 && result.TLSExpiresAt != nil && !result.TLSExpiresAt.After(now.Add(p.certExpiry)), "certificate_expiry", "EXPIRING")

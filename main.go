@@ -98,6 +98,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	showVersion := flags.Bool("version", false, "print JSON build provenance and exit without checking targets")
 	junitOutput := flags.Bool("junit", false, "write one JUnit XML report to stdout for CI test reporting")
 	jsonOutput := flags.Bool("json", false, "write one JSON object per target")
+	maxResponseAge := flags.Duration("max-response-age", 0, "require one known final Age no greater than this duration (0 disables)")
 	maxHeaderBytes := flags.Int64("max-header-bytes", 64*1024, "maximum response-header bytes per target (1-16777216; default 65536)")
 	maxTotalLatency := flags.Duration("max-total-latency", 0, "fail successful checks above this total check duration (0 disables)")
 	maxLatency := flags.Duration("max-latency", 0, "fail successful checks above this response-header latency (0 disables)")
@@ -142,6 +143,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	}
 	if *prometheusOutput && *jsonOutput {
 		fmt.Fprintln(diagnostics, "prometheus and json output modes are mutually exclusive")
+		return 2
+	}
+	if *maxResponseAge < 0 {
+		fmt.Fprintln(diagnostics, "max-response-age must be non-negative")
 		return 2
 	}
 	if *maxHeaderBytes < 1 || *maxHeaderBytes > 16*1024*1024 {
@@ -319,6 +324,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	policy := checkPolicy{
 		expectedHTTPVersion: *expectedHTTPVersion,
 		expectedStatuses:    expectedStatuses,
+		maxResponseAge:      *maxResponseAge,
 		maxLatency:          *maxLatency,
 		maxTotalLatency:     *maxTotalLatency,
 		certExpiry:          *certExpiry,
