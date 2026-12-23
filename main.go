@@ -362,65 +362,28 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 			return 2
 		}
 	}
+	var resultEncoder *json.Encoder
+	if *jsonOutput {
+		resultEncoder = json.NewEncoder(out)
+	}
 	exitCode := 0
 	for _, result := range results {
-		target := result.URL
-		elapsed := time.Duration(result.DurationMS * float64(time.Millisecond))
-		totalElapsed := time.Duration(result.TotalDurationMS * float64(time.Millisecond))
 		if result.State != "UP" {
 			exitCode = 1
 		}
 		if *prometheusOutput || snapshot != nil || *junitOutput {
 			continue
 		}
-		responseDetails := ""
-		if result.TLSVersion != "" && result.TLSCipherSuite != "" {
-			responseDetails = fmt.Sprintf(" tls_version=%q tls_cipher_suite=%q", result.TLSVersion, result.TLSCipherSuite)
-		}
-		if result.TLSKeyExchange != "" {
-			responseDetails += fmt.Sprintf(" tls_key_exchange=%q", result.TLSKeyExchange)
-		}
-		if result.HTTPVersion != "" {
-			responseDetails += fmt.Sprintf(" http_version=%q", result.HTTPVersion)
-		}
-		if result.ResponseAgeSeconds != nil {
-			responseDetails += fmt.Sprintf(" response_age=%ds", *result.ResponseAgeSeconds)
-		}
-		if result.RedirectCount != nil {
-			responseDetails += fmt.Sprintf(" redirect_count=%d", *result.RedirectCount)
-		}
-		if result.RetryAfterSeconds != nil {
-			responseDetails += fmt.Sprintf(" retry_after=%ds", *result.RetryAfterSeconds)
-		}
-		if result.FirstByteMS != nil {
-			responseDetails += fmt.Sprintf(" first_byte=%s", time.Duration(*result.FirstByteMS*float64(time.Millisecond)))
-		}
-		if result.ConnectionReused != nil {
-			responseDetails += fmt.Sprintf(" connection_reused=%t", *result.ConnectionReused)
-		}
-		if result.TLSChainExpiresAt != nil {
-			responseDetails += fmt.Sprintf(" tls_chain_expires_at=%s", result.TLSChainExpiresAt.Format(time.RFC3339))
-		}
-		if len(result.FailureReasons) > 0 {
-			responseDetails += " failure_reasons=" + strings.Join(result.FailureReasons, ",")
-		}
-		responseDetails += fmt.Sprintf(" check_index=%d", result.CheckIndex)
 		var outputErr error
-		if *jsonOutput {
-			outputErr = json.NewEncoder(out).Encode(result)
-		} else if result.Error != "" {
-			_, outputErr = fmt.Fprintf(out, "DOWN status=%d duration=%s total_duration=%s url=%q error=%q error_kind=%s%s\n", result.Status, elapsed, totalElapsed, target, result.Error, result.ErrorKind, responseDetails)
-		} else if result.TLSExpiresAt != nil {
-			_, outputErr = fmt.Fprintf(out, "%s status=%d duration=%s total_duration=%s url=%q tls_expires_at=%s%s\n",
-				result.State, result.Status, elapsed, totalElapsed, target, result.TLSExpiresAt.Format(time.RFC3339), responseDetails)
+		if resultEncoder != nil {
+			outputErr = resultEncoder.Encode(result)
 		} else {
-			_, outputErr = fmt.Fprintf(out, "%s status=%d duration=%s total_duration=%s url=%q%s\n", result.State, result.Status, elapsed, totalElapsed, target, responseDetails)
+			outputErr = writeTextResult(out, result)
 		}
 		if outputErr != nil {
 			fmt.Fprintln(diagnostics, "write results:", outputErr)
 			return 2
 		}
-
 	}
 	if *summary {
 		if err := writeSummary(diagnostics, results); err != nil {

@@ -90,6 +90,26 @@ limits, precedence and platform behavior.
 | `2` | Invalid configuration or an output failure |
 | `130` | Network phase canceled |
 
+## Keep output formats independently testable
+
+Human-readable rendering lives in `text_output.go`; observation and policy
+remain outside presentation. JSON mode reuses one standard-library encoder for
+the batch and skips text-only formatting. Golden-line tests lock down optional
+metadata order, observed zero values, quoting and writer-error propagation.
+The independent executable contract still exercises all delivered output modes.
+
+Measure the current serializers without network requests:
+
+```sh
+go test -run '^$' -bench '^BenchmarkResultOutput$' -benchmem .
+```
+
+CI records a bounded 1000-iteration sample on Go 1.27.5/Linux. These benchmarks
+report current time/allocation cost, not a historical before/after speedup or
+end-to-end monitoring throughput. JSON continues to use the default
+[`encoding/json.Encoder`](https://pkg.go.dev/encoding/json#Encoder) newline and
+escaping behavior.
+
 ## Verify the project
 
 ```sh

@@ -52,6 +52,10 @@ jobs:
         shell: bash
         run: python scripts/check_http_contract.py --binary "./uptime-monitor$(go env GOEXE)"
 
+      - name: Measure result serializer allocations
+        if: matrix.os == 'ubuntu-latest' && matrix.go == '1.27.5'
+        run: go test -run '^$' -bench '^BenchmarkResultOutput$' -benchmem -benchtime=1000x .
+
       - name: Run the Windows executable
         if: runner.os == 'Windows'
         shell: pwsh
