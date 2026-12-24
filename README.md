@@ -67,6 +67,21 @@ A 200 HTML login page becomes `MISMATCH` instead of a false success.
 | Downloadable Docker image with checksum and a separate load test | Run the tested image without rebuilding or installing Go |
 | Portable packages, checksums and native Windows artifact checks | Test the exact downloadable executable |
 
+## Bound target inventory input
+
+Files and standard input supplied with `-file` are limited to **8 MiB total**,
+including blank/comment lines, UTF-8 BOM and line endings. This prevents a
+comment-heavy inventory from bypassing the existing target-count bound.
+An exact-size inventory is accepted; overflow is a configuration error (exit 2)
+before HTTP requests or snapshot writes. At most one extra byte is read to
+detect overflow. The existing scanner line limit and target-count limit still
+apply. Positional URL arguments do not consume this file-input budget.
+
+Split larger inventories into separate invocations. An open pipe must still
+reach EOF or provide the overflow byte; the request timeout/deadline does not
+bound configuration input waiting. Tests cover boundary sizes, bounded reads,
+reader failures and preservation of an existing snapshot on rejection.
+
 ## Design and tradeoffs
 
 The CLI validates the entire target inventory and configuration before starting
