@@ -80,5 +80,43 @@ class OutputGateTests(unittest.TestCase):
             contract.validate_metrics(b"# no samples\n", self.cases)
 
 
+
+class EncodedTargetGateTests(unittest.TestCase):
+    def setUp(self):
+        self.targets = contract.encoded_request_targets()
+        self.calls = [("GET", target) for target in self.targets]
+
+    def test_concurrent_order_is_allowed_and_multiplicity_preserved(self):
+        contract.validate_request_targets(list(reversed(self.calls)), "GET", self.targets)
+        contract.validate_request_targets([*self.calls, self.calls[0]], "GET",
+                                          [*self.targets, self.targets[0]])
+
+    def test_decoding_escaping_case_and_query_changes_are_rejected(self):
+        for old, new in [("%2F", "/"), ("%252F", "%2F"), ("%26", "&"),
+                         ("%25", "%"), ("+", " "), ("%2F", "%2f"),
+                         ("dup=one&dup=two", "dup=two&dup=one")]:
+            with self.subTest(change=(old, new)):
+                changed = [("GET", target.replace(old, new)) for target in self.targets]
+                with self.assertRaises(ValueError):
+                    contract.validate_request_targets(changed, "GET", self.targets)
+
+    def test_missing_extra_fragment_and_wrong_method_are_rejected(self):
+        for calls in [self.calls[:-1], self.calls + [self.calls[0]],
+                      [("HEAD", target) for target in self.targets],
+                      [("GET", target + "#private-fragment") for target in self.targets]]:
+            with self.assertRaises(ValueError):
+                contract.validate_request_targets(calls, "GET", self.targets)
+
+    def test_redacted_identity_keeps_literal_path_and_duplicate_indices(self):
+        cases = contract.encoded_cases_for("http://127.0.0.1:12345")
+        self.assertEqual(cases[0].display, cases[-1].display)
+        self.assertIn("%2F", cases[0].display)
+        self.assertIn("%2f", cases[1].display)
+        for case in cases:
+            self.assertNotIn("?", case.display)
+            self.assertNotIn("#", case.display)
+            self.assertNotIn("private-", case.display)
+
+
 if __name__ == "__main__":
     unittest.main()

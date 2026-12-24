@@ -3,6 +3,7 @@
 No Go build, external service or third-party Python dependency is used.
 """
 import argparse
+from collections import Counter
 from dataclasses import dataclass
 import http.server
 import json
@@ -145,7 +146,7 @@ def validate_junit(data, cases):
     require(report.tag == "testsuites", "wrong JUnit root")
     suite = report.find("testsuite")
     require(suite is not None and suite.get("tests") == str(len(cases))
-            and suite.get("failures") == "2", "wrong JUnit totals")
+            and suite.get("failures") == str(sum(case.state != "UP" for case in cases)), "wrong JUnit totals")
     entries = suite.findall("testcase")
     require(len(entries) == len(cases), "wrong JUnit case count")
     for i, (entry, case) in enumerate(zip(entries, cases), 1):
@@ -259,12 +260,104 @@ def check_binary(binary, expected_revision=None):
         worker.join(timeout=5)
 
 
+
+def encoded_request_targets():
+    # Literal wire targets: do not parse/unquote these expected values.
+    query = "?token=private-query%26value+plus&literal=%2525&empty=&dup=one&dup=two"
+    return [path + query for path in [
+        "/objects/team%2Fservice", "/objects/team%2fservice",
+        "/objects/literal%252Fvalue", "/objects/a%26b%3Dc",
+        "/objects/percent%25+plus", "/objects/%E2%9C%93",
+    ]] + ["/objects/team%2Fservice?token=private-second%2Bquery"]
+
+
+def encoded_cases_for(base):
+    return [Case(base + target + "#private-fragment", base + target.partition("?")[0],
+                 "UP", 204, None, 0, True) for target in encoded_request_targets()]
+
+
+def validate_request_targets(calls, method, targets):
+    # Concurrency may reorder requests; multiplicity and method must still match.
+    require(Counter(calls) == Counter((method, target) for target in targets),
+            "wire request method, target bytes or multiplicity changed")
+
+
+def check_encoded_targets(binary):
+    calls = []
+    lock = threading.Lock()
+    expected = encoded_request_targets()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_GET(self):
+            with lock:
+                calls.append((self.command, self.path))
+            # A decoded/normalized target gets a different HTTP verdict as well
+            # as failing the independent raw-request audit below.
+            self.send_response(204 if self.path in expected else 418)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    cases = encoded_cases_for("http://127.0.0.1:" + str(server.server_port))
+    targets = [case.target for case in cases]
+    # Exercise inventory parsing too, including Windows line endings and BOM.
+    inventory = ("\ufeff# encoded targets\r\n\r\n" + "\r\n".join(targets) + "\r\n").encode("utf-8")
+    common = ["-proxy-mode", "direct", "-timeout", "2s", "-deadline", "5s",
+              "-concurrency", "3", "-expect-no-store"]
+    validators = {"json": validate_json, "text": validate_text,
+                  "prometheus": validate_metrics, "snapshot": validate_metrics,
+                  "junit": validate_junit}
+    try:
+        with tempfile.TemporaryDirectory(prefix="uptime encoded URLs ") as temp:
+            inventory_path = Path(temp) / "targets with spaces.txt"
+            inventory_path.write_bytes(inventory)
+            for method in ("GET", "HEAD"):
+                for source in ("arguments", "file", "stdin"):
+                    source_flags = (targets if source == "arguments" else
+                                    ["-file", "-" if source == "stdin" else str(inventory_path)])
+                    for mode, validate in validators.items():
+                        snapshot = Path(temp) / "encoded.prom"
+                        flags = (["-prometheus-file", str(snapshot)] if mode == "snapshot" else
+                                 [] if mode == "text" else ["-" + mode])
+                        with lock:
+                            calls.clear()
+                        result = subprocess.run(
+                            [binary, *common, "-method", method, *flags, *source_flags],
+                            input=inventory if source == "stdin" else None,
+                            capture_output=True, timeout=20, check=False)
+                        require(result.returncode == 0, "encoded-target batch must exit 0")
+                        private_free(result.stderr)
+                        with lock:
+                            observed = list(calls)
+                        validate_request_targets(observed, method, expected)
+                        data = result.stdout
+                        if mode == "snapshot":
+                            require(data == b"", "snapshot mixed output onto stdout")
+                            data = snapshot.read_bytes()
+                        validate(data, cases)
+            print("Encoded URL contract passed: raw routing, GET/HEAD, arguments/file/stdin, all five outputs")
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--expected-revision")
     args = parser.parse_args()
     check_binary(args.binary, args.expected_revision)
+    check_encoded_targets(str(Path(args.binary).resolve(strict=True)))
 
 
 if __name__ == "__main__":
