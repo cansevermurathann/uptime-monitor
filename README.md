@@ -173,6 +173,28 @@ rebuild; both package checks verify the expected clean commit before service
 requests. Seven negative-control tests check that the validator rejects altered
 output. See [commands and scope](docs/guide.md#verify-a-delivered-executable-without-rebuilding).
 
+## Preserve encoded service routes
+
+The delivered-executable contract audits the **raw request target** received by
+an independent Python loopback server. Encoded slashes (`%2F` and `%2f`),
+double encoding (`%252F`), escaped delimiters, percent signs, literal plus signs
+and UTF-8 escapes must arrive unchanged. Query bytes, duplicate parameters and
+parameter order are checked exactly; URL fragments must never be transmitted.
+This guards against accidentally probing a different route after double decoding.
+
+The suite covers GET/HEAD, URL arguments, BOM/CRLF target files, standard input,
+concurrent execution and all five output modes. Reports retain escaped paths,
+redact query/fragment values, and distinguish targets with the same displayed
+URL by check index. Negative controls deliberately mutate wire targets, methods
+and request counts to prove the audit rejects them. The existing CI contract
+command runs these cases on compiled binaries and extracted Linux/Windows
+packages without rebuilding the downloaded executables.
+
+Inspired by the URL-decoding fix in
+[Blackbox Exporter 0.30.0 (2026-12-05)](https://github.com/prometheus/blackbox_exporter/releases/tag/v0.30.0).
+This adds a regression gate; it does not claim an existing Uptime Monitor
+routing defect was found, or require any production URL normalization change.
+
 ## Verify native package reproducibility
 
 The CI distribution artifact is rebuilt twice from the same committed revision.
