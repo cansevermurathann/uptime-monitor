@@ -453,6 +453,10 @@ func loadTargets(path string, remaining int) ([]string, error) {
 	return readTargets(file, remaining)
 }
 
+// Bound the complete inventory, including blank and comment lines. Read one
+// extra byte to distinguish an exact-size file from a truncated valid prefix.
+const maxTargetInventoryBytes = 8 * 1024 * 1024
+
 // Stop on the first excess target rather than loading an unbounded list. A
 // scanner can read ahead by its bounded buffer; comments do not consume slots.
 func readTargets(input io.Reader, remaining int) ([]string, error) {
@@ -460,9 +464,13 @@ func readTargets(input io.Reader, remaining int) ([]string, error) {
 		return nil, errors.New("target list exceeds remaining max-targets budget")
 	}
 	var targets []string
-	scanner := bufio.NewScanner(input)
+	bounded := &io.LimitedReader{R: input, N: maxTargetInventoryBytes + 1}
+	scanner := bufio.NewScanner(bounded)
 	firstLine := true
 	for scanner.Scan() {
+		if bounded.N == 0 {
+			return nil, errors.New("target inventory exceeds 8 MiB")
+		}
 		line := scanner.Text()
 		if firstLine {
 			line = strings.TrimPrefix(line, "\uFEFF")
@@ -476,6 +484,9 @@ func readTargets(input io.Reader, remaining int) ([]string, error) {
 			return nil, errors.New("target list exceeds remaining max-targets budget")
 		}
 		targets = append(targets, line)
+	}
+	if bounded.N == 0 {
+		return nil, errors.New("target inventory exceeds 8 MiB")
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
