@@ -241,18 +241,18 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		fmt.Fprintln(diagnostics, "provide HTTP URLs, a positive -timeout, -concurrency from 1 to 32, and non-negative -max-latency and -max-total-latency")
 		return 2
 	}
-	for _, target := range targets {
+	for index, target := range targets {
 		u, err := url.Parse(target)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
-			fmt.Fprintln(diagnostics, "each target must be an HTTP(S) URL without credentials")
+			fmt.Fprintf(diagnostics, "target %d: each target must be an HTTP(S) URL without credentials\n", index+1)
 			return 2
 		}
 		if !validTargetAuthority(u) {
-			fmt.Fprintln(diagnostics, "each target must have a valid host and a port from 1 to 65535; IPv6 literals require brackets")
+			fmt.Fprintf(diagnostics, "target %d: each target must have a valid host and a port from 1 to 65535; IPv6 literals require brackets\n", index+1)
 			return 2
 		}
 		if minimumTLS != 0 && u.Scheme != "https" {
-			fmt.Fprintln(diagnostics, "min-tls-version requires HTTPS targets")
+			fmt.Fprintf(diagnostics, "target %d: min-tls-version requires HTTPS targets\n", index+1)
 			return 2
 		}
 	}
@@ -265,10 +265,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 			return 2
 		}
 		headerOrigin, _ = url.Parse(targets[0])
-		for _, target := range targets {
+		for index, target := range targets {
 			u, _ := url.Parse(target)
 			if !sameOrigin(headerOrigin, u) {
-				fmt.Fprintln(diagnostics, "request-headers requires all targets to share one origin (scheme, host, and port)")
+				fmt.Fprintf(diagnostics, "target %d: request-headers requires all targets to share one origin (scheme, host, and port)\n", index+1)
 				return 2
 			}
 		}

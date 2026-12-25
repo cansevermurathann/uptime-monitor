@@ -118,5 +118,24 @@ class EncodedTargetGateTests(unittest.TestCase):
             self.assertNotIn("private-", case.display)
 
 
+
+class TargetDiagnosticGateTests(unittest.TestCase):
+    def test_exact_safe_indexed_diagnostic_is_accepted(self):
+        result = contract.subprocess.CompletedProcess([], 2, b"", b"target 3: fixed reason\n")
+        contract.validate_target_diagnostic(result, 3, "fixed reason")
+
+    def test_wrong_index_exit_output_or_private_details_are_rejected(self):
+        for code, out, diag in [
+                (0, b"", b"target 3: fixed reason\n"),
+                (2, b"unexpected", b"target 3: fixed reason\n"),
+                (2, b"", b"target 2: fixed reason\n"),
+                (2, b"", b"target 3: fixed reason private-query\n"),
+                (2, b"", b"target 3: fixed reason\nextra log\n")]:
+            with self.subTest(code=code, out=out, diag=diag):
+                with self.assertRaises(ValueError):
+                    contract.validate_target_diagnostic(
+                        contract.subprocess.CompletedProcess([], code, out, diag), 3, "fixed reason")
+
+
 if __name__ == "__main__":
     unittest.main()
