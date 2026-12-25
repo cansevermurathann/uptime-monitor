@@ -160,6 +160,15 @@ def validate_junit(data, cases):
                     "wrong JUnit failure detail")
 
 
+
+def validate_target_diagnostic(result, index, reason):
+    require(result.returncode == 2 and result.stdout == b"",
+            "invalid target must exit 2 without stdout")
+    require(result.stderr == ("target " + str(index) + ": " + reason + "\n").encode("utf-8"),
+            "wrong indexed target diagnostic")
+    private_free(result.stderr)
+
+
 def check_binary(binary, expected_revision=None):
     binary = str(Path(binary).resolve(strict=True))
     require(Path(binary).is_file(), "binary is not a file")
@@ -253,6 +262,22 @@ def check_binary(binary, expected_revision=None):
             require(result.returncode == 2 and result.stdout == b"", "contradictory policy was accepted")
             require(len(calls) == before, "configuration validation contacted a service")
             private_free(result.stderr)
+
+            # Audit the real executable's safe diagnostics before any service
+            # request, including a merged BOM/CRLF inventory plus arguments.
+            inventory = Path(temp) / "diagnostic targets.txt"
+            inventory.write_bytes(("\ufeff# list\r\n" + targets[0] + "\r\n\r\n" +
+                                   targets[0] + "\r\n").encode("utf-8"))
+            invalid = "http://private-host.test:0/private-path?private-query#private-fragment"
+            reason = "each target must have a valid host and a port from 1 to 65535; IPv6 literals require brackets"
+            for validate in (False, True):
+                extra = ["-validate-config"] if validate else []
+                result = invoke([*common, *extra, "-file", str(inventory),
+                                 "-prometheus-file", str(snapshot), invalid])
+                validate_target_diagnostic(result, 3, reason)
+                require(snapshot.read_bytes() == b"previous snapshot", "invalid target changed a snapshot")
+            require(len(calls) == before, "invalid targets contacted a service")
+            print("Indexed target diagnostic contract passed: merged input, privacy, exit 2 and no side effects")
         print("HTTP executable contract passed: zero/unknown age, redirects, no-store, privacy and exits")
     finally:
         server.shutdown()

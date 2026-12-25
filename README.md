@@ -67,6 +67,31 @@ A 200 HTML login page becomes `MISMATCH` instead of a false success.
 | Downloadable Docker image with checksum and a separate load test | Run the tested image without rebuilding or installing Go |
 | Portable packages, checksums and native Windows artifact checks | Test the exact downloadable executable |
 
+## Locate invalid targets without exposing their values
+
+Target validation errors identify the first failing entry by its one-based
+combined inventory index, using the same ordering as successful `check_index`
+reports. For example:
+
+```sh
+./uptime-monitor -validate-config https://example.com/health 'https://example.com:0/health?token=secret'
+# stderr: target 2: each target must have a valid host and a port from 1 to 65535; IPv6 literals require brackets
+# stdout is empty; exit 2; no HTTP requests are sent.
+```
+
+The prefix applies to URL/credential validation, invalid host/port, HTTPS-only
+policy and request-header origin mismatches. It never echoes a target, origin,
+query, credential or header value. If `-file` is used, its nonblank, noncomment
+entries come first, followed by positional URL arguments. A BOM and CRLF do
+not consume extra entries. The index is an **entry number**, not a physical
+file line number. Earlier file-read, count and flag errors keep their existing
+diagnostics because no individual target has been selected at that stage.
+
+The entire batch is still rejected before network requests or snapshot staging.
+The same diagnostics apply during normal execution and `-validate-config`.
+Tests verify exact indices across arguments, files, stdin and combined sources,
+private-value redaction, first-error precedence and snapshot preservation.
+
 ## Bound target inventory input
 
 Files and standard input supplied with `-file` are limited to **8 MiB total**,
