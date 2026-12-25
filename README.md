@@ -67,6 +67,49 @@ A 200 HTML login page becomes `MISMATCH` instead of a false success.
 | Downloadable Docker image with checksum and a separate load test | Run the tested image without rebuilding or installing Go |
 | Portable packages, checksums and native Windows artifact checks | Test the exact downloadable executable |
 
+## Probe the HTTP/1 route explicitly
+
+An HTTP/2-capable endpoint can behave differently through its HTTP/1 path.
+Choose the client negotiation mode independently from the response assertion:
+
+```sh
+./uptime-monitor -http-mode http1 -expect-http-version 1.1 -json https://example.com/health
+# Compare with ordinary negotiation:
+./uptime-monitor -http-mode auto -json https://example.com/health
+```
+
+`-http-mode http1` enables only HTTP/1 on this invocation's standard-library
+transport. HTTPS still verifies certificates, supports custom CA/mTLS and
+honors the minimum TLS policy. It sends HTTP/1.1 requests; an HTTP/1.0 response
+can still be observed, so use `-expect-http-version 1.1` if that exact response
+version is required. The default `auto` preserves existing negotiation, including
+HTTP/2 on compatible HTTPS servers. Neither mode enables cleartext HTTP/2.
+
+The mode applies to GET/HEAD, concurrent checks and permitted redirects.
+`http_version` and existing text/Prometheus/JUnit reports describe the **observed
+final response**, rather than echoing the requested mode. No extra probes or
+application retries are added. Proxy routing remains independent; when a proxy
+terminates TLS, this controls the client-facing connection, not an unseen
+proxy-to-origin hop.
+
+Unknown modes and the contradictory combination `-http-mode http1
+-expect-http-version 2.0` are configuration errors (exit 2), before network
+checks or snapshot staging. `-validate-config` accepts compatible settings
+without making requests. Modes are case-sensitive.
+
+For a local plain HTTP demo, start the Python server from the quick start and
+run:
+
+```sh
+./uptime-monitor -http-mode http1 -expect-http-version 1.0 -method HEAD http://127.0.0.1:8000/
+```
+
+Python's default simple server responds HTTP/1.0. The automatic tests use a local
+HTTP/2-enabled TLS server to verify actual HTTP/2 versus HTTP/1.1 negotiation,
+GET/HEAD, concurrency, redirect scope, all output modes, trust rejection and
+isolation between consecutive invocations. The implementation uses
+[Go's transport protocol set](https://pkg.go.dev/net/http#Transport.Protocols).
+
 ## Locate invalid targets without exposing their values
 
 Target validation errors identify the first failing entry by its one-based
