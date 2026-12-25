@@ -86,6 +86,7 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	proxyMode := flags.String("proxy-mode", "environment", "proxy routing: environment (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) or direct")
 	method := flags.String("method", http.MethodGet, "HTTP request method (GET or HEAD)")
 	maxRedirects := flags.Int("max-redirects", 0, "follow up to this many same-origin HTTP redirects (0-10; 0 disables)")
+	httpMode := flags.String("http-mode", "auto", "HTTP negotiation: auto or http1 (disable HTTP/2 for this invocation)")
 	expectedHTTPVersion := flags.String("expect-http-version", "", "require observed HTTP version 1.0, 1.1, or 2.0 (empty accepts any)")
 	expectedStatus := flags.String("expect-status", "0", "accept listed final HTTP statuses, e.g. 200,204 (0 alone accepts any 2xx)")
 	file := flags.String("file", "", "read one HTTP URL per line (use - for stdin)")
@@ -118,6 +119,14 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	}
 	if *proxyMode != "environment" && *proxyMode != "direct" {
 		fmt.Fprintln(diagnostics, "proxy-mode must be environment or direct")
+		return 2
+	}
+	if *httpMode != "auto" && *httpMode != "http1" {
+		fmt.Fprintln(diagnostics, "http-mode must be auto or http1")
+		return 2
+	}
+	if *httpMode == "http1" && *expectedHTTPVersion == "2.0" {
+		fmt.Fprintln(diagnostics, "http-mode http1 cannot be combined with expect-http-version 2.0")
 		return 2
 	}
 	if !validHTTPVersionExpectation(*expectedHTTPVersion) {
@@ -281,6 +290,11 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	// Change only the invocation-owned clone, before any concurrent requests.
 	if *proxyMode == "direct" {
 		transport.Proxy = nil
+	}
+	// Restrict only the invocation-owned transport, before workers start.
+	if *httpMode == "http1" {
+		transport.Protocols = new(http.Protocols)
+		transport.Protocols.SetHTTP1(true)
 	}
 	setMinimumTLSVersion(transport, minimumTLS)
 	// Set the limit on this invocation's transport before starting any workers.

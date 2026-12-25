@@ -349,6 +349,13 @@ and the [scanner documentation](https://pkg.go.dev/golang.org/x/vuln/cmd/govulnc
 
 ## Detect HTTP protocol regressions
 
+Use `-http-mode auto` (default) for ordinary negotiation or `-http-mode http1`
+to restrict this invocation's transport to HTTP/1. The latter still verifies
+HTTPS certificates and retains CA/mTLS, proxy, timeout and TLS policies. It is
+separate from observing/accepting the final response version. A forced HTTP/1
+mode with an expected HTTP/2 response is rejected as contradictory (exit 2).
+See [mode examples and exact scope](../README.md#probe-the-http1-route-explicitly).
+
 The optional `-expect-http-version` accepts `1.0`, `1.1`, or `2.0` and compares
 that value with the protocol of the final accepted response:
 

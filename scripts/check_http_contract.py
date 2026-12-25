@@ -229,7 +229,7 @@ def check_binary(binary, expected_revision=None):
     cases = cases_for("http://127.0.0.1:" + str(server.server_port))
     targets = [case.target for case in cases]
     common = ["-proxy-mode", "direct", "-timeout", "2s", "-deadline", "5s",
-              "-concurrency", "3", "-max-redirects", "2", "-expect-no-store"]
+              "-concurrency", "3", "-max-redirects", "2", "-expect-no-store", "-http-mode", "http1"]
     try:
         with tempfile.TemporaryDirectory(prefix="uptime contract ") as temp:
             for method in ("GET", "HEAD"):
@@ -260,6 +260,12 @@ def check_binary(binary, expected_revision=None):
             require(snapshot.read_bytes() == b"previous snapshot", "validation changed a snapshot")
             result = invoke([*common, "-json", "-expect-header-absent", "Cache-Control", *targets])
             require(result.returncode == 2 and result.stdout == b"", "contradictory policy was accepted")
+            result = invoke([*common, "-expect-http-version", "2.0",
+                             "-prometheus-file", str(snapshot), *targets])
+            require(result.returncode == 2 and result.stdout == b"" and
+                    result.stderr == b"http-mode http1 cannot be combined with expect-http-version 2.0\n",
+                    "contradictory HTTP mode was accepted or exposed configuration")
+            require(snapshot.read_bytes() == b"previous snapshot", "invalid HTTP mode changed a snapshot")
             require(len(calls) == before, "configuration validation contacted a service")
             private_free(result.stderr)
 
