@@ -67,6 +67,37 @@ A 200 HTML login page becomes `MISMATCH` instead of a false success.
 | Downloadable Docker image with checksum and a separate load test | Run the tested image without rebuilding or installing Go |
 | Portable packages, checksums and native Windows artifact checks | Test the exact downloadable executable |
 
+## Fuzz cache directives without trusting substrings
+
+The no-store assertion now has a dedicated coverage-guided fuzz target.
+Arbitrary repeated Cache-Control fields are checked for input immutability,
+field-name case folding, field-order independence, isolation between responses,
+and rejection of malformed later fields. Invalid quoted strings are kept in
+separate fields so a later field cannot repair an earlier unterminated quote.
+
+A separate grammar generator wraps arbitrary bytes in a valid quoted extension
+argument. It checks that embedded commas and the text `no-store` cannot
+impersonate a directive, that a real valueless directive still passes alongside
+valid extensions, and that arguments or malformed trailing syntax fail.
+This provides expected verdicts independently of the production parser.
+
+```sh
+go test -run '^$' -fuzz '^FuzzCacheControlNoStore$' -fuzztime 10s -parallel 2 -timeout 2m .
+```
+
+Each input field is bounded to 4096 bytes for this CI exercise. Fourteen seed
+pairs cover quoting, escaped quotes/backslashes, comma lists, whitespace,
+repeated fields, forbidden controls and arbitrary high bytes. Seeds also run in
+the ordinary Linux/Windows race suites. CI runs all eight fuzz targets for ten
+seconds each with two workers and retains minimized failures for seven days.
+This is a bounded regression search, not proof that every possible input is
+correct. The existing assertion and CLI behavior are unchanged.
+
+The properties follow
+[HTTP quoted-string syntax](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.4),
+[no-store semantics](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5)
+and [Go's native fuzzing guidance](https://go.dev/doc/security/fuzz/).
+
 ## Diagnose oversized JSON health responses
 
 A failed JSON assertion can mean an incorrect field, malformed JSON or a
@@ -236,7 +267,7 @@ go vet ./...
 
 Tests use local HTTP/TLS servers, generated certificates, temporary files and
 injected transports. The Windows race suite requires a C compiler. CI tests Go
-1.26.12 and 1.27.5 on Linux and Windows, fuzzes JSON, target, request-header and status-set
+1.26.12 and 1.27.5 on Linux and Windows, fuzzes JSON, target, request-header, status-set and cache-directive
 parsers, validates Prometheus
 rules and actual CLI metrics with promtool, scans source/binaries with govulncheck,
 and runs the downloaded Windows
@@ -251,7 +282,7 @@ results between invocations. Run it locally without service requests:
 go test -run '^$' -fuzz '^FuzzStatusExpectation$' -fuzztime 10s -parallel 2 -timeout 2m .
 ```
 
-CI runs seven bounded fuzz targets for ten seconds each with two workers.
+CI runs eight bounded fuzz targets for ten seconds each with two workers.
 A failure is minimized and its regression corpus is retained for seven days.
 The seed cases also run in the normal Linux/Windows race suites. This follows
 [Go's native fuzzing guidance](https://go.dev/doc/security/fuzz/); a bounded
