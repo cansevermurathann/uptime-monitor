@@ -15,11 +15,12 @@ import (
 
 func TestPrometheusMetricValuesAndUniqueSeries(t *testing.T) {
 	newConnection, reusedConnection := false, true
+	jsonWithinLimit, jsonTooLarge := false, true
 	firstByteMS := 100.0
 	var out bytes.Buffer
 	results := []CheckResult{
-		{URL: "https://example.test/health", State: "UP", FirstByteMS: &firstByteMS, ConnectionReused: &newConnection, Status: 204, HTTPVersion: "HTTP/2.0", DurationMS: 125, TotalDurationMS: 250},
-		{URL: "https://example.test/health", State: "MISMATCH", ConnectionReused: &reusedConnection, Status: 200, HTTPVersion: "HTTP/1.1", DurationMS: 500, TotalDurationMS: 750},
+		{URL: "https://example.test/health", State: "UP", JSONBodyTooLarge: &jsonWithinLimit, FirstByteMS: &firstByteMS, ConnectionReused: &newConnection, Status: 204, HTTPVersion: "HTTP/2.0", DurationMS: 125, TotalDurationMS: 250},
+		{URL: "https://example.test/health", State: "MISMATCH", JSONBodyTooLarge: &jsonTooLarge, ConnectionReused: &reusedConnection, Status: 200, HTTPVersion: "HTTP/1.1", DurationMS: 500, TotalDurationMS: 750},
 		{URL: "https://example.test/offline", State: "DOWN", Error: "private-error-marker", DurationMS: 1000, TotalDurationMS: 1000},
 	}
 	if err := writePrometheus(&out, results, time.Unix(1800000000, 0)); err != nil {
@@ -28,6 +29,8 @@ func TestPrometheusMetricValuesAndUniqueSeries(t *testing.T) {
 	text := out.String()
 	for _, want := range []string{
 		`uptime_monitor_target_success{target="https://example.test/health",check_index="1"} 1`,
+		`uptime_monitor_json_body_too_large{target="https://example.test/health",check_index="1"} 0`,
+		`uptime_monitor_json_body_too_large{target="https://example.test/health",check_index="2"} 1`,
 		`uptime_monitor_target_success{target="https://example.test/health",check_index="2"} 0`,
 		`uptime_monitor_http_status_code{target="https://example.test/offline",check_index="3"} 0`,
 		`uptime_monitor_response_header_duration_seconds{target="https://example.test/health",check_index="1"} 0.125`,
@@ -59,7 +62,7 @@ func TestPrometheusMetricValuesAndUniqueSeries(t *testing.T) {
 		}
 		seen[series] = true
 	}
-	if len(seen) != 21 || strings.Count(text, "# TYPE ") != 17 || strings.Count(text, "# HELP ") != 17 {
+	if len(seen) != 23 || strings.Count(text, "# TYPE ") != 18 || strings.Count(text, "# HELP ") != 18 {
 		t.Fatalf("unexpected metric families: %s", text)
 	}
 }

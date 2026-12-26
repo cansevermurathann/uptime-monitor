@@ -53,6 +53,9 @@ func writeJUnit(out io.Writer, results []CheckResult) error {
 			if result.ErrorKind != "" {
 				detail += " error_kind=" + result.ErrorKind
 			}
+			if result.JSONBodyTooLarge != nil {
+				detail += fmt.Sprintf(" json_body_too_large=%t", *result.JSONBodyTooLarge)
+			}
 			if len(result.FailureReasons) > 0 {
 				detail += " failure_reasons=" + strings.Join(result.FailureReasons, ",")
 			}

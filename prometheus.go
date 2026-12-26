@@ -24,6 +24,15 @@ func writePrometheus(out io.Writer, results []CheckResult, completedAt time.Time
 			return "0"
 		}, false},
 		{"uptime_monitor_http_status_code", "Received HTTP status code, or 0 when no response was accepted.", func(r CheckResult) string { return strconv.Itoa(r.Status) }, false},
+		{"uptime_monitor_json_body_too_large", "Whether a completed JSON assertion read exceeded the 64 KiB decoded-body limit (1) or not (0); absent when no complete JSON read was observed.", func(r CheckResult) string {
+			if r.JSONBodyTooLarge == nil {
+				return ""
+			}
+			if *r.JSONBodyTooLarge {
+				return "1"
+			}
+			return "0"
+		}, false},
 		{"uptime_monitor_response_age_seconds", "Final response Age field in seconds, saturated at 2^31; absent when missing, ambiguous or invalid. Not a freshness verdict.", func(r CheckResult) string {
 			if r.ResponseAgeSeconds == nil || *r.ResponseAgeSeconds < 0 || *r.ResponseAgeSeconds > responseAgeLimit {
 				return ""

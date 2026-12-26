@@ -21,6 +21,7 @@ import (
 )
 
 type CheckResult struct {
+	JSONBodyTooLarge   *bool      `json:"json_body_too_large,omitempty"`
 	ResponseAgeSeconds *int64     `json:"response_age_seconds,omitempty"`
 	RedirectCount      *int       `json:"redirect_count,omitempty"`
 	RetryAfterSeconds  *int64     `json:"retry_after_seconds,omitempty"`
@@ -582,6 +583,9 @@ func check(ctx context.Context, client *http.Client, target, method, expectedBod
 				result.BodyMatches = &matches
 			}
 			if len(expectedJSON) > 0 {
+				// The existing JSON read already includes one overflow byte.
+				tooLarge := len(body) > jsonBodyLimit
+				result.JSONBodyTooLarge = &tooLarge
 				matches := expectedJSON.matches(body)
 				result.JSONMatches = &matches
 			}

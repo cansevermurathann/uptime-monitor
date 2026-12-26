@@ -67,6 +67,40 @@ A 200 HTML login page becomes `MISMATCH` instead of a false success.
 | Downloadable Docker image with checksum and a separate load test | Run the tested image without rebuilding or installing Go |
 | Portable packages, checksums and native Windows artifact checks | Test the exact downloadable executable |
 
+## Diagnose oversized JSON health responses
+
+A failed JSON assertion can mean an incorrect field, malformed JSON or a
+document that exceeds the bounded reader. When `-expect-json` completes its body
+read, JSON/text output now includes `json_body_too_large`. It is `true` when the
+decoded body exceeds **64 KiB**, and `false` when the bounded read finishes
+without crossing that limit. A false value does not certify valid JSON or a
+matching assertion; inspect `json_matches` and the existing verdict too.
+
+```sh
+./uptime-monitor -json -expect-json '{"pointer":"/status","value":"healthy"}' https://example.com/health
+# An oversized document reports:
+# state: MISMATCH, json_matches: false, json_body_too_large: true
+# failure_reasons: ["json"], exit 1
+```
+
+The observation is omitted for status/header-only checks, substring-only checks,
+and request/body-read errors. Unknown is never converted into false. An exact
+64 KiB document remains eligible for JSON assertions. The limit counts decoded
+bytes, including whitespace, rather than characters or compressed wire size.
+Gzip responses therefore use the same limit.
+
+This reuses the existing maximum 65537-byte JSON read: no extra reads, requests,
+raw body output or retries are added. Assertion behavior, failure reasons and
+state precedence remain unchanged. A compact dedicated health document is
+preferable to a large general-purpose API response.
+
+Prometheus stdout and snapshots expose the optional gauge
+`uptime_monitor_json_body_too_large{target="...",check_index="..."}` as 0/1.
+JUnit failure detail includes the same fixed boolean when observed; successful
+test cases keep the existing common JUnit shape. Tests cover the exact boundary,
+overflow, gzip, malformed documents, no-observation cases, privacy and all
+output modes.
+
 ## Probe the HTTP/1 route explicitly
 
 An HTTP/2-capable endpoint can behave differently through its HTTP/1 path.

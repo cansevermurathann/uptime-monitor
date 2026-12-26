@@ -137,5 +137,31 @@ class TargetDiagnosticGateTests(unittest.TestCase):
                         contract.subprocess.CompletedProcess([], code, out, diag), 3, "fixed reason")
 
 
+
+class JSONLimitGateTests(unittest.TestCase):
+    def records(self):
+        return [{"check_index": i, "url": "http://127.0.0.1/body",
+                 "state": "MISMATCH" if large else "UP", "json_matches": not large,
+                 "json_body_too_large": large, "failure_reasons": ["json"] if large else []}
+                for i, large in enumerate((False, True), 1)]
+
+    def output(self, records):
+        return b"\n".join(json.dumps(item).encode() for item in records)
+
+    def test_known_false_and_true_are_accepted(self):
+        contract.validate_json_limit_records(self.output(self.records()), "http://127.0.0.1/body")
+
+    def test_missing_null_nonbool_and_wrong_observations_are_rejected(self):
+        for index, value in [(0, None), (0, 0), (0, True), (1, False), (1, "true")]:
+            records = self.records()
+            records[index]["json_body_too_large"] = value
+            with self.assertRaises(ValueError):
+                contract.validate_json_limit_records(self.output(records), "http://127.0.0.1/body")
+        records = self.records()
+        del records[0]["json_body_too_large"]
+        with self.assertRaises(ValueError):
+            contract.validate_json_limit_records(self.output(records), "http://127.0.0.1/body")
+
+
 if __name__ == "__main__":
     unittest.main()
