@@ -3,6 +3,7 @@
 No Go build, external service or third-party Python dependency is used.
 """
 import argparse
+import gzip
 from collections import Counter
 from dataclasses import dataclass
 import http.server
@@ -382,6 +383,108 @@ def check_encoded_targets(binary):
         worker.join(timeout=5)
 
 
+
+def validate_json_limit_records(data, display):
+    private_free(data)
+    lines = data.splitlines()
+    require(len(lines) == 2, "wrong JSON limit result count")
+    for index, (line, large) in enumerate(zip(lines, (False, True)), 1):
+        result = decode_json(line)
+        require(type(result.get("check_index")) is int and result["check_index"] == index
+                and result.get("url") == display, "wrong JSON limit result identity")
+        require(type(result.get("json_body_too_large")) is bool
+                and result["json_body_too_large"] == large, "wrong or missing body-limit observation")
+        require(type(result.get("json_matches")) is bool and result["json_matches"] == (not large)
+                and result.get("state") == ("MISMATCH" if large else "UP"),
+                "body-limit observation changed assertion behavior")
+        require(result.get("failure_reasons", []) == (["json"] if large else []),
+                "wrong body-limit failure reason")
+
+
+def check_json_limit(binary):
+    document = b'{"status":"healthy","detail":"private-body-marker"}'
+    exact = document + b" " * (65536 - len(document))
+    oversized = gzip.compress(exact + b" ")
+    calls = []
+    lock = threading.Lock()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            with lock:
+                calls.append(self.path)
+            large = self.path == "/body?case=over"
+            data = oversized if large else exact
+            self.send_response(200)
+            if large:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    base = "http://127.0.0.1:" + str(server.server_port)
+    display = base + "/body"
+    common = ["-proxy-mode", "direct", "-timeout", "2s", "-deadline", "5s",
+              "-concurrency", "2", "-expect-json", '{"pointer":"/status","value":"healthy"}']
+    targets = [display + "?case=exact", display + "?case=over"]
+    try:
+        with tempfile.TemporaryDirectory(prefix="uptime JSON limit ") as temp:
+            for mode in ("json", "text", "prometheus", "snapshot", "junit"):
+                snapshot = Path(temp) / "limit.prom"
+                flags = (["-prometheus-file", str(snapshot)] if mode == "snapshot" else
+                         [] if mode == "text" else ["-" + mode])
+                result = subprocess.run([binary, *common, *flags, *targets],
+                                        capture_output=True, timeout=20, check=False)
+                require(result.returncode == 1, "mixed JSON-size batch must exit 1")
+                private_free(result.stderr)
+                data = result.stdout
+                if mode == "snapshot":
+                    require(data == b"", "snapshot mixed stdout")
+                    data = snapshot.read_bytes()
+                private_free(data)
+                if mode == "json":
+                    validate_json_limit_records(data, display)
+                elif mode == "text":
+                    lines = data.decode().splitlines()
+                    require(len(lines) == 2 and lines[0].startswith("UP ")
+                            and lines[1].startswith("MISMATCH "), "wrong body-limit text verdicts")
+                    for line, large in zip(lines, ("false", "true")):
+                        require("json_body_too_large=" + large in shlex.split(line),
+                                "missing body-limit text observation")
+                elif mode == "junit":
+                    suite = ET.fromstring(data).find("testsuite")
+                    require(suite is not None and suite.get("tests") == "2"
+                            and suite.get("failures") == "1", "wrong JSON limit JUnit totals")
+                    entries = suite.findall("testcase")
+                    require(len(entries) == 2 and entries[0].find("failure") is None,
+                            "wrong JSON limit JUnit passing case")
+                    failure = entries[1].find("failure")
+                    require(failure is not None and failure.get("type") == "MISMATCH"
+                            and "json_body_too_large=true" in (failure.text or ""),
+                            "missing body-limit JUnit detail")
+                else:
+                    samples = [line for line in data.decode().splitlines()
+                               if line.startswith("uptime_monitor_json_body_too_large{")]
+                    require(samples == [
+                        'uptime_monitor_json_body_too_large{target="' + display + '",check_index="1"} 0',
+                        'uptime_monitor_json_body_too_large{target="' + display + '",check_index="2"} 1'],
+                        "wrong body-limit metric samples")
+            with lock:
+                validate_request_targets([("GET", target) for target in calls], "GET",
+                                         ["/body?case=exact", "/body?case=over"] * 5)
+            print("JSON body-limit contract passed: exact 64 KiB, gzip overflow, all five outputs")
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
@@ -389,6 +492,7 @@ def main():
     args = parser.parse_args()
     check_binary(args.binary, args.expected_revision)
     check_encoded_targets(str(Path(args.binary).resolve(strict=True)))
+    check_json_limit(str(Path(args.binary).resolve(strict=True)))
 
 
 if __name__ == "__main__":

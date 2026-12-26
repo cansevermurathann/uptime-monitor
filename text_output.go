@@ -23,6 +23,9 @@ func writeTextResult(out io.Writer, result CheckResult) error {
 	if result.HTTPVersion != "" {
 		responseDetails += fmt.Sprintf(" http_version=%q", result.HTTPVersion)
 	}
+	if result.JSONBodyTooLarge != nil {
+		responseDetails += fmt.Sprintf(" json_body_too_large=%t", *result.JSONBodyTooLarge)
+	}
 	if result.ResponseAgeSeconds != nil {
 		responseDetails += fmt.Sprintf(" response_age=%ds", *result.ResponseAgeSeconds)
 	}
