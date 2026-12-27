@@ -119,7 +119,6 @@ func validateJSONExpectations(expectations jsonExpectations) error {
 	return nil
 }
 
-
 func (expectations jsonExpectations) matches(body []byte) bool {
 	if len(expectations) == 0 {
 		return true
