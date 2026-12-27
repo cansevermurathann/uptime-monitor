@@ -67,6 +67,47 @@ A 200 HTML login page becomes `MISMATCH` instead of a false success.
 | Downloadable Docker image with checksum and a separate load test | Run the tested image without rebuilding or installing Go |
 | Portable packages, checksums and native Windows artifact checks | Test the exact downloadable executable |
 
+## Require a JSON field without fixing its value
+
+Use `-expect-json-exists` when a health response must include a field whose value
+changes, such as a build identifier or uptime counter:
+
+```sh
+./uptime-monitor -json -expect-json-exists /build/id -expect-json-exists /uptime_seconds https://example.com/health
+# Combine presence with a fixed readiness value:
+./uptime-monitor -expect-json '{"pointer":"/status","value":"healthy"}' -expect-json-exists /build/id https://example.com/health
+```
+
+The repeatable option takes a string-form JSON Pointer, using the same `~0`,
+`~1`, object-key and strict array-index rules as `-expect-json`. An empty pointer
+selects the document root. A field with value `null`, `false`, zero or an empty
+string **is present**; a missing member or array entry fails. Presence does not
+assert a value's type, non-emptiness or truthiness. Keep using `-expect-json`
+for exact value checks.
+
+Both assertion forms are combined with AND, share one strict decoded document
+and use the existing 64 KiB decoded-body bound. Only GET is supported. Duplicate
+members, malformed JSON, oversized bodies or missing selectors fail through
+the existing `json_matches`, `MISMATCH`, `json` failure reason and exit 1.
+The existing `json_body_too_large` diagnostic also applies to presence-only
+checks. Status/request failures retain their precedence.
+
+Invalid pointers, invalid UTF-8, inputs over 64 KiB and HEAD combinations are
+configuration errors (exit 2) before HTTP requests or snapshot staging.
+Pointers and response values are not echoed in output. `-validate-config`
+validates the option without checking services. No extra requests, parsing
+passes, body reads or dependencies are added.
+
+For a local demo, put `{"status":"healthy","build":{"id":"local-demo"}}` in
+`health.json`, start the quick-start Python server, and run:
+
+```sh
+./uptime-monitor -expect-json-exists /build/id http://127.0.0.1:8000/health.json
+# UP, exit 0.
+./uptime-monitor -expect-json-exists /missing http://127.0.0.1:8000/health.json
+# MISMATCH, failure_reasons=json, exit 1.
+```
+
 ## Fuzz cache directives without trusting substrings
 
 The no-store assertion now has a dedicated coverage-guided fuzz target.

@@ -68,6 +68,11 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		absentHeaders = append(absentHeaders, value)
 		return nil
 	})
+	var expectedJSONPresent []string
+	flags.Func("expect-json-exists", "require a JSON Pointer to exist in a GET response (repeatable; null counts as present)", func(value string) error {
+		expectedJSONPresent = append(expectedJSONPresent, value)
+		return nil
+	})
 	var expectedJSONRaw []string
 	flags.Func("expect-json", "require JSON assertion {\"pointer\":\"/status\",\"value\":\"healthy\"} in a GET response of at most 64 KiB (repeatable; all must match)", func(value string) error {
 		expectedJSONRaw = append(expectedJSONRaw, value)
@@ -190,8 +195,20 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		fmt.Fprintln(diagnostics, "expect-json requires GET")
 		return 2
 	}
+	if len(expectedJSONPresent) > 0 && *method != http.MethodGet {
+		fmt.Fprintln(diagnostics, "expect-json-exists requires GET")
+		return 2
+	}
 	for _, raw := range expectedJSONRaw {
 		expected, err := parseJSONExpectation(raw)
+		if err != nil {
+			fmt.Fprintln(diagnostics, err)
+			return 2
+		}
+		expectedJSON = append(expectedJSON, expected)
+	}
+	for _, pointer := range expectedJSONPresent {
+		expected, err := parseJSONPresence(pointer)
 		if err != nil {
 			fmt.Fprintln(diagnostics, err)
 			return 2

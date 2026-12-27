@@ -431,7 +431,8 @@ def check_json_limit(binary):
     base = "http://127.0.0.1:" + str(server.server_port)
     display = base + "/body"
     common = ["-proxy-mode", "direct", "-timeout", "2s", "-deadline", "5s",
-              "-concurrency", "2", "-expect-json", '{"pointer":"/status","value":"healthy"}']
+              "-concurrency", "2", "-expect-json", '{"pointer":"/status","value":"healthy"}',
+              "-expect-json-exists", "/detail"]
     targets = [display + "?case=exact", display + "?case=over"]
     try:
         with tempfile.TemporaryDirectory(prefix="uptime JSON limit ") as temp:
@@ -475,10 +476,22 @@ def check_json_limit(binary):
                         'uptime_monitor_json_body_too_large{target="' + display + '",check_index="1"} 0',
                         'uptime_monitor_json_body_too_large{target="' + display + '",check_index="2"} 1'],
                         "wrong body-limit metric samples")
+            # The absent selector must fail even though the fixed value and
+            # another presence selector pass in the exact-size document.
+            result = subprocess.run(
+                [binary, *common, "-json", "-expect-json-exists", "/absent", targets[0]],
+                capture_output=True, timeout=20, check=False)
+            require(result.returncode == 1, "missing JSON member must fail")
+            private_free(result.stdout + result.stderr)
+            record = decode_json(result.stdout)
+            require(record.get("state") == "MISMATCH" and record.get("json_matches") is False
+                    and record.get("json_body_too_large") is False
+                    and record.get("failure_reasons") == ["json"],
+                    "presence assertion was ignored or changed existing diagnostics")
             with lock:
                 validate_request_targets([("GET", target) for target in calls], "GET",
-                                         ["/body?case=exact", "/body?case=over"] * 5)
-            print("JSON body-limit contract passed: exact 64 KiB, gzip overflow, all five outputs")
+                                         ["/body?case=exact", "/body?case=over"] * 5 + ["/body?case=exact"])
+            print("JSON body-limit/presence contract passed: exact 64 KiB, gzip overflow, AND selectors, all five outputs")
     finally:
         server.shutdown()
         server.server_close()
