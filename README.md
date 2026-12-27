@@ -67,6 +67,36 @@ A 200 HTML login page becomes `MISMATCH` instead of a false success.
 | Downloadable Docker image with checksum and a separate load test | Run the tested image without rebuilding or installing Go |
 | Portable packages, checksums and native Windows artifact checks | Test the exact downloadable executable |
 
+## Reject contradictory JSON checks before contacting services
+
+Two exact `-expect-json` assertions cannot both pass when they select the same
+field but require different values. The CLI now rejects that configuration with
+exit 2 before requests, output records or snapshot staging:
+
+```sh
+./uptime-monitor -expect-json '{"pointer":"/status","value":"healthy"}' -expect-json '{"pointer":"/status","value":"unhealthy"}' https://example.com/health
+# stderr: expect-json has conflicting values for the same JSON Pointer
+# Empty stdout, exit 2, no service request.
+```
+
+Equivalent decoded pointer tokens are compared, including JSON Unicode escapes.
+Token boundaries are retained for keys containing slashes, empty names, colons
+or NUL characters. Values use the **existing strict equality contract**:
+JSON types differ, array order matters, object member order does not, and number
+spellings such as `1` and `1.0` remain distinct.
+
+Identical repeated assertions are still valid. Presence checks may coexist with
+exact value checks on the same pointer, including a required `null` value.
+`-validate-config` performs the same conflict validation without contacting a
+service or changing an existing snapshot. Diagnostics do not echo selectors or
+expected values.
+
+This detects only contradictions at identical decoded pointers. It does not
+attempt to infer conflicts between parent/child selectors or other policies.
+Normal response evaluation and exit codes are unchanged for valid configurations.
+Tests cover conflicting primitives/objects, duplicate equivalents, null values,
+pointer identity, no requests, snapshot preservation and the delivered binaries.
+
 ## Require a JSON field without fixing its value
 
 Use `-expect-json-exists` when a health response must include a field whose value
@@ -307,7 +337,9 @@ go vet ./...
 ```
 
 Tests use local HTTP/TLS servers, generated certificates, temporary files and
-injected transports. The Windows race suite requires a C compiler. CI tests Go
+injected transports. The Windows race suite requires a C compiler. CI allows three minutes for the
+complete Windows test package and 60 seconds on Linux; individual CLI request
+and deadline tests retain their own bounds. CI tests Go
 1.26.12 and 1.27.5 on Linux and Windows, fuzzes JSON, target, request-header, status-set and cache-directive
 parsers, validates Prometheus
 rules and actual CLI metrics with promtool, scans source/binaries with govulncheck,

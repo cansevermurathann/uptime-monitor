@@ -267,6 +267,21 @@ def check_binary(binary, expected_revision=None):
                     result.stderr == b"http-mode http1 cannot be combined with expect-http-version 2.0\n",
                     "contradictory HTTP mode was accepted or exposed configuration")
             require(snapshot.read_bytes() == b"previous snapshot", "invalid HTTP mode changed a snapshot")
+            first = '{"pointer":"/private-field","value":"private-first"}'
+            second = '{"pointer":"/private-field","value":"private-second"}'
+            for validate in (False, True):
+                extra = ["-validate-config"] if validate else []
+                result = invoke([*common, *extra, "-expect-json", first, "-expect-json", second,
+                                 "-prometheus-file", str(snapshot), *targets])
+                require(result.returncode == 2 and result.stdout == b"" and
+                        result.stderr == b"expect-json has conflicting values for the same JSON Pointer\n",
+                        "conflicting JSON values were not rejected privately before requests")
+                require(snapshot.read_bytes() == b"previous snapshot", "JSON conflict changed a snapshot")
+            result = invoke([*common, "-validate-config", "-expect-json", first, "-expect-json", first,
+                             "-expect-json-exists", "/private-field", *targets])
+            require(result.returncode == 0 and decode_json(result.stdout) == {
+                "valid": True, "target_count": len(cases)}, "equivalent JSON assertions were rejected")
+            private_free(result.stdout + result.stderr)
             require(len(calls) == before, "configuration validation contacted a service")
             private_free(result.stderr)
 

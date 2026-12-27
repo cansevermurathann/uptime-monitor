@@ -93,6 +93,32 @@ func parseJSONPointerTokens(pointer string) ([]string, bool) {
 // All selectors share one immutable decoded document for each response.
 type jsonExpectations []*jsonExpectation
 
+// Reject only proven contradictions between exact-value assertions selecting
+// the same decoded pointer. Presence assertions and different pointers remain
+// independent. Diagnostics never include pointers or expected values.
+func validateJSONExpectations(expectations jsonExpectations) error {
+	values := make(map[string]any)
+	for _, expected := range expectations {
+		if expected.existsOnly {
+			continue
+		}
+		// Length prefixes preserve token boundaries even when keys contain
+		// slashes, colons, empty strings or NUL bytes.
+		var identity strings.Builder
+		for _, token := range expected.tokens {
+			identity.WriteString(strconv.Itoa(len(token)))
+			identity.WriteByte(':')
+			identity.WriteString(token)
+		}
+		key := identity.String()
+		if previous, found := values[key]; found && !reflect.DeepEqual(previous, expected.value) {
+			return errors.New("expect-json has conflicting values for the same JSON Pointer")
+		}
+		values[key] = expected.value
+	}
+	return nil
+}
+
 func (expectations jsonExpectations) matches(body []byte) bool {
 	if len(expectations) == 0 {
 		return true
