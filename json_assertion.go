@@ -14,8 +14,9 @@ import (
 const jsonBodyLimit = 64 * 1024
 
 type jsonExpectation struct {
-	tokens []string
-	value  any
+	tokens     []string
+	value      any
+	existsOnly bool
 }
 
 // Keep configuration diagnostics generic: expected values may be sensitive.
@@ -40,10 +41,31 @@ func parseJSONExpectation(raw string) (*jsonExpectation, error) {
 	if !ok {
 		return nil, invalid
 	}
+	tokens, valid := parseJSONPointerTokens(pointer)
+	if !valid {
+		return nil, invalid
+	}
+	return &jsonExpectation{tokens: tokens, value: expected}, nil
+}
+
+func parseJSONPresence(pointer string) (*jsonExpectation, error) {
+	invalid := errors.New("expect-json-exists requires a valid JSON Pointer of at most 64 KiB")
+	if len(pointer) > jsonBodyLimit || !utf8.ValidString(pointer) {
+		return nil, invalid
+	}
+	tokens, valid := parseJSONPointerTokens(pointer)
+	if !valid {
+		return nil, invalid
+	}
+	return &jsonExpectation{tokens: tokens, existsOnly: true}, nil
+}
+
+// Both assertion forms use the same string-form JSON Pointer decoding rules.
+func parseJSONPointerTokens(pointer string) ([]string, bool) {
 	var tokens []string
 	if pointer != "" {
 		if !strings.HasPrefix(pointer, "/") {
-			return nil, invalid
+			return nil, false
 		}
 		for _, token := range strings.Split(pointer[1:], "/") {
 			var decoded strings.Builder
@@ -53,7 +75,7 @@ func parseJSONExpectation(raw string) (*jsonExpectation, error) {
 					continue
 				}
 				if i+1 >= len(token) || (token[i+1] != '0' && token[i+1] != '1') {
-					return nil, invalid
+					return nil, false
 				}
 				i++
 				if token[i] == '0' {
@@ -65,7 +87,7 @@ func parseJSONExpectation(raw string) (*jsonExpectation, error) {
 			tokens = append(tokens, decoded.String())
 		}
 	}
-	return &jsonExpectation{tokens: tokens, value: expected}, nil
+	return tokens, true
 }
 
 // All selectors share one immutable decoded document for each response.
@@ -120,6 +142,9 @@ func (expected *jsonExpectation) matchesValue(current any) bool {
 		default:
 			return false
 		}
+	}
+	if expected.existsOnly {
+		return true
 	}
 	return reflect.DeepEqual(current, expected.value)
 }
