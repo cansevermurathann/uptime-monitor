@@ -337,7 +337,9 @@ go vet ./...
 ```
 
 Tests use local HTTP/TLS servers, generated certificates, temporary files and
-injected transports. The Windows race suite requires a C compiler. CI tests Go
+injected transports. The Windows race suite requires a C compiler. CI allows three minutes for the
+complete Windows test package and 60 seconds on Linux; individual CLI request
+and deadline tests retain their own bounds. CI tests Go
 1.26.12 and 1.27.5 on Linux and Windows, fuzzes JSON, target, request-header, status-set and cache-directive
 parsers, validates Prometheus
 rules and actual CLI metrics with promtool, scans source/binaries with govulncheck,
