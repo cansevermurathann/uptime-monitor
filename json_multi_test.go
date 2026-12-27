@@ -19,15 +19,16 @@ func TestRepeatedJSONAssertionsRequireEveryCondition(t *testing.T) {
 		name       string
 		assertions []string
 		match      bool
+		exit       int
 	}{
-		{"all fields pass", []string{healthy, ready}, true},
-		{"first fails last passes", []string{unhealthy, ready}, false},
-		{"first passes last fails", []string{ready, unhealthy}, false},
-		{"duplicate identical", []string{healthy, healthy}, true},
-		{"contradictory same pointer", []string{unhealthy, healthy}, false},
-		{"boolean is not string", []string{healthy, `{"pointer":"/dependencies/database/ready","value":"true"}`}, false},
-		{"missing cannot be hidden by last match", []string{`{"pointer":"/missing","value":null}`, healthy}, false},
-		{"root and field", []string{`{"pointer":"","value":{"dependencies":{"database":{"ready":true}},"status":"healthy"}}`, ready}, true},
+		{"all fields pass", []string{healthy, ready}, true, 0},
+		{"first fails last passes", []string{unhealthy, ready}, false, 1},
+		{"first passes last fails", []string{ready, unhealthy}, false, 1},
+		{"duplicate identical", []string{healthy, healthy}, true, 0},
+		{"contradictory same pointer", []string{unhealthy, healthy}, false, 2},
+		{"boolean is not string", []string{healthy, `{"pointer":"/dependencies/database/ready","value":"true"}`}, false, 1},
+		{"missing cannot be hidden by last match", []string{`{"pointer":"/missing","value":null}`, healthy}, false, 1},
+		{"root and field", []string{`{"pointer":"","value":{"dependencies":{"database":{"ready":true}},"status":"healthy"}}`, ready}, true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
@@ -43,13 +44,19 @@ func TestRepeatedJSONAssertionsRequireEveryCondition(t *testing.T) {
 			}
 			var out, diagnostics bytes.Buffer
 			code := run(append(args, server.URL), &out, &diagnostics)
+			if tc.exit == 2 {
+				if code != 2 || out.Len() != 0 || requests.Load() != 0 || diagnostics.String() != "expect-json has conflicting values for the same JSON Pointer\n" {
+					t.Fatalf("conflict exit=%d requests=%d out=%s diag=%s", code, requests.Load(), &out, &diagnostics)
+				}
+				return
+			}
 			var result CheckResult
 			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
 				t.Fatal(err)
 			}
-			wantState, wantCode := "MISMATCH", 1
+			wantState, wantCode := "MISMATCH", tc.exit
 			if tc.match {
-				wantState, wantCode = "UP", 0
+				wantState = "UP"
 			}
 			if code != wantCode || result.State != wantState || result.JSONMatches == nil || *result.JSONMatches != tc.match {
 				t.Fatalf("exit=%d result=%+v", code, result)

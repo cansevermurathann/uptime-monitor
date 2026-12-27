@@ -215,6 +215,10 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		}
 		expectedJSON = append(expectedJSON, expected)
 	}
+	if err := validateJSONExpectations(expectedJSON); err != nil {
+		fmt.Fprintln(diagnostics, err)
+		return 2
+	}
 	if *expectedBody != "" && (*method != http.MethodGet || len(*expectedBody) > 64*1024) {
 		fmt.Fprintln(diagnostics, "expect-body requires GET and a substring of at most 64 KiB")
 		return 2
