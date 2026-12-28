@@ -73,6 +73,11 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 		expectedJSONPresent = append(expectedJSONPresent, value)
 		return nil
 	})
+	var expectedJSONTypes []string
+	flags.Func("expect-json-type", "require JSON assertion {\"pointer\":\"/uptime_seconds\",\"type\":\"number\"} in a GET response (repeatable)", func(value string) error {
+		expectedJSONTypes = append(expectedJSONTypes, value)
+		return nil
+	})
 	var expectedJSONRaw []string
 	flags.Func("expect-json", "require JSON assertion {\"pointer\":\"/status\",\"value\":\"healthy\"} in a GET response of at most 64 KiB (repeatable; all must match)", func(value string) error {
 		expectedJSONRaw = append(expectedJSONRaw, value)
@@ -198,6 +203,18 @@ func runWithContext(parent context.Context, args []string, input io.Reader, out,
 	if len(expectedJSONPresent) > 0 && *method != http.MethodGet {
 		fmt.Fprintln(diagnostics, "expect-json-exists requires GET")
 		return 2
+	}
+	if len(expectedJSONTypes) > 0 && *method != http.MethodGet {
+		fmt.Fprintln(diagnostics, "expect-json-type requires GET")
+		return 2
+	}
+	for _, raw := range expectedJSONTypes {
+		expected, err := parseJSONTypeExpectation(raw)
+		if err != nil {
+			fmt.Fprintln(diagnostics, err)
+			return 2
+		}
+		expectedJSON = append(expectedJSON, expected)
 	}
 	for _, raw := range expectedJSONRaw {
 		expected, err := parseJSONExpectation(raw)

@@ -447,7 +447,8 @@ def check_json_limit(binary):
     display = base + "/body"
     common = ["-proxy-mode", "direct", "-timeout", "2s", "-deadline", "5s",
               "-concurrency", "2", "-expect-json", '{"pointer":"/status","value":"healthy"}',
-              "-expect-json-exists", "/detail"]
+              "-expect-json-exists", "/detail", "-expect-json-type",
+              '{"pointer":"/status","type":"string"}']
     targets = [display + "?case=exact", display + "?case=over"]
     try:
         with tempfile.TemporaryDirectory(prefix="uptime JSON limit ") as temp:
@@ -513,6 +514,129 @@ def check_json_limit(binary):
         worker.join(timeout=5)
 
 
+def check_json_types(binary):
+    """Exercise type-only verdicts in all outputs, then AND/preflight behavior."""
+    calls = []
+    lock = threading.Lock()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            with lock:
+                calls.append(path)
+            document = {"ready": True, "uptime": 0, "detail": "private-body"}
+            if path == "/missing":
+                del document["uptime"]
+            elif path in ("/wrong", "/down"):
+                document["uptime"] = "private-wrong-type"
+            data = json.dumps(document).encode()
+            self.send_response(503 if path == "/down" else 200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    base = "http://127.0.0.1:" + str(server.server_port)
+    paths = ["/pass", "/wrong", "/missing", "/down"]
+    states = ["UP", "MISMATCH", "MISMATCH", "DOWN"]
+    common = ["-proxy-mode", "direct", "-timeout", "2s", "-deadline", "5s",
+              "-expect-json-type", '{"pointer":"/uptime","type":"number"}']
+    try:
+        with tempfile.TemporaryDirectory(prefix="uptime JSON type ") as temp:
+            snapshot = Path(temp) / "types.prom"
+            for mode in ("json", "text", "prometheus", "snapshot", "junit"):
+                flags = (["-prometheus-file", str(snapshot)] if mode == "snapshot" else
+                         [] if mode == "text" else ["-" + mode])
+                result = subprocess.run(
+                    [binary, *common, *flags, *[base + p + "?private-query" for p in paths]],
+                    capture_output=True, timeout=20, check=False)
+                require(result.returncode == 1 and result.stderr == b"", "wrong JSON type exit/diagnostic")
+                data = result.stdout
+                if mode == "snapshot":
+                    require(data == b"", "type snapshot mixed stdout")
+                    data = snapshot.read_bytes()
+                private_free(data)
+                if mode == "json":
+                    records = [decode_json(line) for line in data.splitlines()]
+                    require(len(records) == 4, "wrong type record count")
+                    for index, (record, state) in enumerate(zip(records, states), 1):
+                        require(record.get("state") == state and record.get("check_index") == index
+                                and record.get("json_matches") is (state == "UP")
+                                and record.get("json_body_too_large") is False,
+                                "wrong type JSON observation")
+                        require(record.get("failure_reasons", []) ==
+                                ([] if state == "UP" else ["status", "json"] if state == "DOWN" else ["json"]),
+                                "wrong type failure precedence")
+                elif mode == "text":
+                    lines = data.decode().splitlines()
+                    require(len(lines) == 4 and all(line.startswith(state + " ")
+                            for line, state in zip(lines, states)), "wrong type text verdicts")
+                elif mode == "junit":
+                    suite = ET.fromstring(data).find("testsuite")
+                    require(suite is not None and suite.get("tests") == "4"
+                            and suite.get("failures") == "3", "wrong type JUnit totals")
+                    entries = suite.findall("testcase")
+                    require(len(entries) == 4 and entries[0].find("failure") is None,
+                            "wrong type JUnit passing case")
+                    require([entry.find("failure").get("type") for entry in entries[1:]] == states[1:],
+                            "wrong type JUnit failures")
+                else:
+                    samples = [line for line in data.decode().splitlines()
+                               if line.startswith("uptime_monitor_target_state{")]
+                    require(samples == [
+                        'uptime_monitor_target_state{target="' + base + path + '",check_index="'
+                        + str(index) + '",state="' + state + '"} 1'
+                        for index, (path, state) in enumerate(zip(paths, states), 1)],
+                        "wrong type metric verdicts")
+            # A passing type assertion cannot hide another failed assertion.
+            result = subprocess.run(
+                [binary, *common, "-json", "-expect-json-exists", "/ready", "-expect-json",
+                 '{"pointer":"/ready","value":false}', base + "/pass"],
+                capture_output=True, timeout=20, check=False)
+            require(result.returncode == 1 and decode_json(result.stdout).get("json_matches") is False,
+                    "type assertion bypassed AND evaluation")
+            private_free(result.stdout + result.stderr)
+            result = subprocess.run(
+                [binary, "-proxy-mode", "direct", "-json", "-expect-json-type",
+                 '{"pointer":"/absent","type":"null"}', base + "/pass"],
+                capture_output=True, timeout=20, check=False)
+            require(result.returncode == 1 and decode_json(result.stdout).get("json_matches") is False,
+                    "missing member passed null type assertion")
+            private_free(result.stdout + result.stderr)
+            for extra in (
+                ["-expect-json-type", '{"pointer":"/private-field","type":"integer"}'],
+                ["-expect-json-type", '{"pointer":"/uptime","type":"string"}'],
+                ["-expect-json", '{"pointer":"/uptime","value":"private-value"}'],
+                ["-method", "HEAD"],
+            ):
+                for validate in ([], ["-validate-config"]):
+                    snapshot.write_bytes(b"previous\n")
+                    result = subprocess.run(
+                        [binary, *common, *extra, *validate, "-prometheus-file", str(snapshot), base + "/pass"],
+                        capture_output=True, timeout=20, check=False)
+                    require(result.returncode == 2 and result.stdout == b"" and result.stderr,
+                            "invalid type config was not rejected before output")
+                    private_free(result.stderr)
+                    require(snapshot.read_bytes() == b"previous\n" and list(Path(temp).iterdir()) == [snapshot],
+                            "invalid type config changed snapshot or staged output")
+            with lock:
+                require(Counter(calls) == Counter(paths * 5 + ["/pass", "/pass"]),
+                        "type assertions sent extra requests or preflight contacted a service")
+        print("JSON type contract passed: type-only checks, all five outputs, AND, null/missing, private preflight")
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
@@ -521,6 +645,7 @@ def main():
     check_binary(args.binary, args.expected_revision)
     check_encoded_targets(str(Path(args.binary).resolve(strict=True)))
     check_json_limit(str(Path(args.binary).resolve(strict=True)))
+    check_json_types(str(Path(args.binary).resolve(strict=True)))
 
 
 if __name__ == "__main__":

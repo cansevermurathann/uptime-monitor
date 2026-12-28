@@ -184,6 +184,9 @@ func TestJSONMismatchPolicyAndSummary(t *testing.T) {
 func FuzzJSONAssertions(f *testing.F) {
 	for _, seed := range []struct{ assertion, body string }{
 		{`{"pointer":"/status","value":"healthy"}`, `{"status":"healthy"}`},
+		{`{"pointer":"/uptime","type":"number"}`, `{"uptime":1.25}`},
+		{`{"pointer":"/x","type":"null"}`, `{"x":null}`},
+		{`{"pointer":"/x","type":"string"}`, `{"x":42}`},
 		{`{"pointer":"/~01","value":null}`, `{"~1":null}`},
 		{`{"pointer":"/999999999999999999999","value":true}`, `[true]`},
 		{`{"pointer":"/~2","value":true}`, `{}`},
@@ -198,6 +201,10 @@ func FuzzJSONAssertions(f *testing.F) {
 		expected, err := parseJSONExpectation(assertion)
 		if err == nil {
 			expected.matches([]byte(body))
+		}
+		typed, err := parseJSONTypeExpectation(assertion)
+		if err == nil {
+			typed.matches([]byte(body))
 		}
 	})
 }
