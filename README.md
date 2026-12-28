@@ -428,6 +428,39 @@ rebuild; both package checks verify the expected clean commit before service
 requests. Seven negative-control tests check that the validator rejects altered
 output. See [commands and scope](docs/guide.md#verify-a-delivered-executable-without-rebuilding).
 
+## Verify shutdown on the actual Linux executable
+
+A deployment or scheduler can interrupt a batch after some checks have finished.
+An independent Python standard-library contract now sends real `SIGINT` and
+`SIGTERM` signals to an existing CLI child process. It verifies exit 130, retained
+completed results, canceled in-flight/queued results in input order, exact summary
+counts, query/body privacy and no HTTP request for the queued target.
+
+Eight scenarios cover both signals, responses stalled before headers or after a
+partial JSON body, and JSON versus atomic snapshot output. Canceled snapshot runs
+must retain the previous good file and remove their staging file. Partial-response
+status may be 0 or 200 because header delivery can race cancellation; incomplete
+JSON observations must remain absent in either case.
+
+```sh
+python3 -m unittest discover -s scripts -p 'test_shutdown_contract.py' -v
+python3 scripts/check_shutdown_contract.py --binary ./uptime-monitor
+# When checking a downloaded clean build, also pass:
+# --expected-revision <40-character-commit-sha>
+```
+
+The server receiving the slow request is the readiness barrier; no startup sleeps
+are used. Only the harness's own child is signaled. Startup/shutdown/cleanup waits
+are bounded and failed children are killed and reaped. Eight negative-control tests
+reject false success, raw signal termination, timeout misclassification, lost or
+reordered records, wrong summaries, leaked values and snapshot/staging regressions.
+
+CI runs this on both supported Go versions on Linux and again on the extracted
+Linux distribution binary, without rebuilding it. The script fails explicitly
+outside Linux; it does not claim native Windows control-event or container PID 1
+coverage. Existing Windows tests remain enabled. This verifies the CLI's immediate
+cancellation contract, rather than a server's graceful request-draining policy.
+
 ## Preserve encoded service routes
 
 The delivered-executable contract audits the **raw request target** received by

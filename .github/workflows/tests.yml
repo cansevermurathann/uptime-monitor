@@ -52,6 +52,14 @@ jobs:
         shell: bash
         run: python scripts/check_http_contract.py --binary "./uptime-monitor$(go env GOEXE)"
 
+      - name: Test the shutdown output gate with negative controls
+        if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s scripts -p 'test_shutdown_contract.py' -v
+
+      - name: Exercise native Linux shutdown signals on the compiled CLI
+        if: runner.os == 'Linux'
+        run: python3 scripts/check_shutdown_contract.py --binary ./uptime-monitor
+
       - name: Measure result serializer allocations
         if: matrix.os == 'ubuntu-latest' && matrix.go == '1.27.5'
         run: go test -run '^$' -bench '^BenchmarkResultOutput$' -benchmem -benchtime=1000x .
@@ -196,6 +204,13 @@ jobs:
           EXPECTED_REVISION: ${{ github.sha }}
         run: |
           python3 scripts/check_http_contract.py \
+            --binary "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" \
+            --expected-revision "$EXPECTED_REVISION"
+      - name: Exercise native shutdown on the extracted Linux executable
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          python3 scripts/check_shutdown_contract.py \
             --binary "$RUNNER_TEMP/unpacked-linux/uptime-monitor/uptime-monitor" \
             --expected-revision "$EXPECTED_REVISION"
       - name: Scan both packaged binaries
