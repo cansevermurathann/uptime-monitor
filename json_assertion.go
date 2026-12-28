@@ -17,6 +17,7 @@ type jsonExpectation struct {
 	tokens     []string
 	value      any
 	existsOnly bool
+	typeName   string
 }
 
 // Keep configuration diagnostics generic: expected values may be sensitive.
@@ -93,11 +94,12 @@ func parseJSONPointerTokens(pointer string) ([]string, bool) {
 // All selectors share one immutable decoded document for each response.
 type jsonExpectations []*jsonExpectation
 
-// Reject only proven contradictions between exact-value assertions selecting
-// the same decoded pointer. Presence assertions and different pointers remain
-// independent. Diagnostics never include pointers or expected values.
+// Reject proven value/type contradictions at the same decoded pointer.
+// Presence assertions and different pointers remain independent. Diagnostics
+// never include pointers, type inputs or expected values.
 func validateJSONExpectations(expectations jsonExpectations) error {
 	values := make(map[string]any)
+	types := make(map[string]string)
 	for _, expected := range expectations {
 		if expected.existsOnly {
 			continue
@@ -111,10 +113,22 @@ func validateJSONExpectations(expectations jsonExpectations) error {
 			identity.WriteString(token)
 		}
 		key := identity.String()
+		if expected.typeName != "" {
+			if previous, found := types[key]; found && previous != expected.typeName {
+				return errors.New("JSON assertions have conflicting types for the same JSON Pointer")
+			}
+			types[key] = expected.typeName
+			continue
+		}
 		if previous, found := values[key]; found && !reflect.DeepEqual(previous, expected.value) {
 			return errors.New("expect-json has conflicting values for the same JSON Pointer")
 		}
 		values[key] = expected.value
+	}
+	for key, typeName := range types {
+		if value, found := values[key]; found && jsonValueType(value) != typeName {
+			return errors.New("JSON assertions have conflicting types for the same JSON Pointer")
+		}
 	}
 	return nil
 }
@@ -171,6 +185,9 @@ func (expected *jsonExpectation) matchesValue(current any) bool {
 	}
 	if expected.existsOnly {
 		return true
+	}
+	if expected.typeName != "" {
+		return jsonValueType(current) == expected.typeName
 	}
 	return reflect.DeepEqual(current, expected.value)
 }

@@ -67,6 +67,55 @@ A 200 HTML login page becomes `MISMATCH` instead of a false success.
 | Downloadable Docker image with checksum and a separate load test | Run the tested image without rebuilding or installing Go |
 | Portable packages, checksums and native Windows artifact checks | Test the exact downloadable executable |
 
+## Check the type of changing JSON fields
+
+A build ID or uptime counter changes on every deployment or request. Require its
+JSON type without hard-coding its value:
+
+```sh
+./uptime-monitor -json -expect-json-type '{"pointer":"/uptime_seconds","type":"number"}' -expect-json-type '{"pointer":"/build/id","type":"string"}' https://example.com/health
+```
+
+The repeatable `-expect-json-type` option takes exactly a string `pointer` and a
+string `type`. Supported case-sensitive types are `object`, `array`, `string`,
+`number`, `boolean` and `null`. A missing selector fails even for type `null`;
+an existing null matches only `null`. No coercion is performed: `"123"` is a
+string, `false` is a boolean, and `1`, `1.0` and exponent forms are numbers.
+Numbers are classified without converting them to floating point.
+
+An empty pointer selects the root. Escaped keys and strict array indices follow
+the same [JSON Pointer rules](https://www.rfc-editor.org/rfc/rfc6901.html) as
+exact-value and presence assertions. All three assertion forms use AND and share
+one strict document decode and the existing 64 KiB body limit. Type-only checks
+use the same bounded reader, `json_matches`, `json_body_too_large`, `json` failure
+reason and all five output modes. A missing/wrong type or malformed response
+fails with exit 1; status and request failures keep their existing precedence.
+Selectors, requested types and response values are not echoed in reports.
+
+Malformed configuration, unknown types, HEAD requests and incompatible types
+or exact values at an identical decoded pointer fail with exit 2 before network
+requests or snapshot staging. Compatible duplicates, presence checks and exact
+values are allowed. `-validate-config` performs the same checks without contacting
+services. Cross-pointer parent/child relationships are not inferred.
+
+For a local demo, serve this `health.json` using the quick-start Python server:
+
+```json
+{"status":"healthy","uptime_seconds":42.5,"build":{"id":"local-demo"}}
+```
+
+```sh
+./uptime-monitor -expect-json-type '{"pointer":"/uptime_seconds","type":"number"}' http://127.0.0.1:8000/health.json
+# UP, exit 0. Change 42.5 to "42.5" to get MISMATCH, exit 1.
+```
+
+This is a small JSON type contract, not a schema validator: `number` does not
+require an integer or a range, and container types do not constrain their
+contents. Types follow [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html).
+The implementation stays compatible with both supported Go versions and adds
+no dependencies. Tests cover every type pairing, selector edge cases, strict
+documents, preflight privacy, concurrent targets and the delivered binaries.
+
 ## Reject contradictory JSON checks before contacting services
 
 Two exact `-expect-json` assertions cannot both pass when they select the same
@@ -91,7 +140,7 @@ exact value checks on the same pointer, including a required `null` value.
 service or changing an existing snapshot. Diagnostics do not echo selectors or
 expected values.
 
-This detects only contradictions at identical decoded pointers. It does not
+Value and type conflict validation detects only contradictions at identical decoded pointers. It does not
 attempt to infer conflicts between parent/child selectors or other policies.
 Normal response evaluation and exit codes are unchanged for valid configurations.
 Tests cover conflicting primitives/objects, duplicate equivalents, null values,
